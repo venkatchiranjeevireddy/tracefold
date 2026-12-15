@@ -6,6 +6,16 @@ A request explorer for debugging slow API calls across services. Import a reques
 
 [See the phone layout](mobile.png) · [Try the example JSON](checkout.json)
 
+## See where the extra 900 ms went
+
+Choose the failing checkout and open **Compare**. The payment operation went from 88 ms of self time to 988 ms. Its parent also took longer, but the parent’s own work stayed flat. Select the payment row to jump to the exact call. Filter spans by service, operation or error message.
+
+![Selected request compared with matched successful calls](comparison.png)
+
+The reference is the median duration of other error-free traces with the same request name, root service and root operation. Built-in samples stay separate from imports. Import a successful and a failing trace for the same endpoint to use this view with your own data.
+
+Each row matches a sequence of service and operation names from the root. Repeated calls on a path are summed within each trace before the median is calculated. The reference count shows how often that path was present. **New** and **Absent** distinguish missing paths from measured zeroes. Parallel calls can overlap, so the changes do not necessarily add up to the request duration. A single reference is useful for a demo but cannot establish a trend.
+
 ## Run locally
 
 Use Node.js 22.12 or later, npm and MongoDB. The included Compose file starts MongoDB 7 on loopback. Skip the Docker command if you already have a local MongoDB server.
@@ -34,18 +44,19 @@ The server reads `MONGODB_URI` and `PORT` from the shell. Defaults are `mongodb:
 
 Two calls can run at once. Suppose a 100 ms parent has children covering 10–60 ms and 35–85 ms. Together they cover 75 ms. The parent has 25 ms of self time. Simply subtracting both durations would give zero.
 
-The analyzer sorts children by start time and advances a cursor past intervals already counted. Each group of siblings is sorted once. Worst-case time is O(n log n) and auxiliary space is O(n). The longest self time is a useful starting point, not a proven root cause. The comparison uses the newest other error-free request with the same name. It is a single reference request, not a percentile.
+The analyzer sorts children by start time and advances a cursor past intervals already counted. Each group of siblings is sorted once. Worst-case time is O(n log n) and auxiliary space is O(n). The longest self time is a useful starting point, not a proven root cause. 
 
 ## Data flow
 
 | File | Responsibility |
 | --- | --- |
 | main.jsx and style.css | React explorer, search, filters, span selection, JSON import/export and investigation forms |
+| comparison.js and Changes.jsx | Match successful requests, rank changes by absolute self-time difference and navigate back to the waterfall |
 | trace.js | Shared schema validation, parent checks and exclusive time calculation |
 | server.js | Express routes, MongoDB startup, conflict handling and static delivery of the Vite build |
 | examples.js | Six synthetic requests including parallel calls, timeouts and a successful checkout |
 
-The browser sends JSON to Express. The server validates again and stores each trace, its notes and a revision number in one MongoDB document. When two people submit against the same version, the conditional update accepts one and returns HTTP 409 to the other. Refresh and review the existing notes before retrying.
+The browser sends JSON to Express. The server validates again and stores each trace, its notes and a revision number in one MongoDB document. When two people submit against the same version, the conditional update accepts one and returns HTTP 409 to the other. The dialog retains the draft and displays the latest findings. Acknowledge the new information before resubmitting.
 
 | Endpoint | Contract |
 | --- | --- |
@@ -53,7 +64,7 @@ The browser sends JSON to Express. The server validates again and stores each tr
 | POST /api/traces | Accepts name and spans. Returns the saved document with HTTP 201 |
 | POST /api/traces/:id/notes | Accepts spanId, version, state and text. Returns the updated document |
 
-The import format uses a single root starting at zero. Give each span a unique string ID, service, operation, integer start and positive duration in milliseconds. List parents before children. Child intervals must fit inside the parent. An optional error string marks a failed operation. The body limit is 128 KB, with up to 100 spans and a one-hour time window. The format is specific to Tracefold. Raw OpenTelemetry exports need conversion.
+The import format uses a single root starting at zero. Give each span a unique string ID, service, operation, integer start and positive duration in milliseconds. Spans may arrive in any order. The server normalizes the tree and rejects missing parents, duplicate IDs, extra roots and cycles. Child intervals must fit inside the parent. An optional error string marks a failed operation. The body limit is 128 KB, with up to 100 spans and a one-hour time window. The format is specific to Tracefold. Raw OpenTelemetry exports need conversion.
 
 ## Tests
 
@@ -65,7 +76,7 @@ npx playwright install chromium
 npm run test:ui
 ~~~
 
-The Node tests cover overlapping spans, invalid graphs, oversized payloads, duplicate startup seeds, missing records, version conflicts and saved findings. The Playwright tests run at 1360 and 390 pixels. They exercise filtering, saving, reload, malformed JSON, download and reimport. Set CHROMIUM_PATH to use an existing executable.
+Ten Node tests cover median selection, repeated calls, shuffled trees, cycles, overlapping spans, invalid graphs, oversized payloads, duplicate startup seeds, missing records, version conflicts and saved findings. The Playwright tests run at 1360 and 390 pixels. They exercise comparison navigation, filtering, draft recovery after a concurrent update, saving, reload, malformed JSON, download and reimport. Set CHROMIUM_PATH to use an existing executable.
 
 Verified on Node 24 with MongoDB 6.0.20 and headless Chromium. The Compose configuration has not been run here.
 
@@ -81,5 +92,5 @@ Codex assisted with implementation, test coverage and browser checks. Visual rev
 
 - Trace the import path from the React form through server validation. Try a child ending one millisecond after its parent.
 - Inspect the interval calculation. Add a regression case for a fully nested sibling interval.
-- Review the version check with two open tabs. Verify the stale write returns 409 without overwriting the first note.
+- Review the version check with two open tabs. Review the conflict recovery dialog and test a third write before retrying.
 - Review keyboard access to the waterfall. Test opening a span, saving a finding and closing the dialog without a mouse.
