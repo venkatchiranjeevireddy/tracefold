@@ -16,7 +16,7 @@ export function validate(input) {
   )
     fail("Provide between 1 and 100 spans.");
   const ids = new Map();
-  const spans = input.spans.map((s, k) => {
+  const spans = input.spans.map((s) => {
     const id = label(s?.id, 32);
     if (ids.has(id)) fail("Duplicate span ID: " + id);
     const { start, duration } = s;
@@ -28,15 +28,7 @@ export function validate(input) {
       start + duration > 3600000
     )
       fail("Span times must be whole milliseconds within one hour.");
-    const parent = s.parent ?? null;
-    if (!k && (parent !== null || start !== 0))
-      fail("Start with a root span at 0 ms.");
-    if (k) {
-      const p = ids.get(parent);
-      if (!p) fail("List each parent before its children. Check " + id + ".");
-      if (start < p.start || start + duration > p.start + p.duration)
-        fail("Span " + id + " extends outside its parent.");
-    }
+    const parent = s.parent == null ? null : label(s.parent, 32);
     if (s.error !== undefined && typeof s.error !== "string")
       fail("Error must be a string.");
     const span = {
@@ -51,7 +43,23 @@ export function validate(input) {
     ids.set(id, span);
     return span;
   });
-  return { name, spans };
+  const roots = spans.filter((s) => s.parent === null);
+  if (roots.length !== 1 || roots[0].start !== 0)
+    fail("Provide one root span starting at 0 ms.");
+  const children = new Map(spans.map((s) => [s.id, []]));
+  for (const s of spans) {
+    if (!s.parent) continue;
+    const p = ids.get(s.parent);
+    if (!p) fail("Unknown parent for " + s.id + ".");
+    if (s.start < p.start || s.start + s.duration > p.start + p.duration)
+      fail("Span " + s.id + " extends outside its parent.");
+    children.get(p.id).push(s);
+  }
+  // With exactly one parent per non-root, unreachable nodes imply a cycle.
+  const ordered = [roots[0]];
+  for (const node of ordered) ordered.push(...children.get(node.id));
+  if (ordered.length !== spans.length) fail("Circular span dependency.");
+  return { name, spans: ordered };
 }
 
 // Count overlapping child intervals once. Subtracting each child separately

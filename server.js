@@ -77,12 +77,11 @@ export function createApp(traces) {
       { returnDocument: "after" },
     );
     if (!result)
-      return res
-        .status(409)
-        .json({
-          error:
-            "This investigation changed. Refresh and review the latest notes.",
-        });
+      return res.status(409).json({
+        error:
+          "Someone saved a finding. Review the latest notes and submit again.",
+        latest: await traces.findOne({ _id }),
+      });
     res.json(result);
   });
   app.use("/api", (req, res) =>
@@ -93,11 +92,9 @@ export function createApp(traces) {
     if (err.status === 413)
       return res.status(413).json({ error: "File exceeds 128 KB." });
     if (err.status === 400 || err.status === 415)
-      return res
-        .status(err.status)
-        .json({
-          error: err.type ? "Check JSON syntax and encoding." : err.message,
-        });
+      return res.status(err.status).json({
+        error: err.type ? "Check JSON syntax and encoding." : err.message,
+      });
     console.error(err.name);
     res.status(503).json({ error: "Storage is unavailable. Try again." });
   });

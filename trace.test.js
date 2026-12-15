@@ -88,6 +88,9 @@ test("MongoDB persists findings and protects competing writes", async (t) => {
   );
   const replies = await Promise.all([post(note, path), post(note, path)]);
   assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409]);
+  const conflict = await replies.find((r) => r.status === 409).json();
+  assert.equal(conflict.latest.version, 1);
+  assert.equal(conflict.latest.notes[0].text, note.text);
   assert.equal(
     (await post({ ...note, version: 1, state: "Resolved" }, path)).status,
     200,
@@ -95,4 +98,24 @@ test("MongoDB persists findings and protects competing writes", async (t) => {
   const [latest] = await (await fetch(url)).json();
   assert.equal(latest.notes.length, 2);
   assert.equal(latest.state, "Resolved");
+});
+
+test("out-of-order traces normalize before analysis", () => {
+  const source = examples[0];
+  const reversed = validate({ ...source, spans: [...source.spans].reverse() });
+  assert.deepEqual(analyze(reversed), analyze(source));
+});
+test("rejects a disconnected cycle even if all timings fit", () => {
+  const span = { service: "api", operation: "call", start: 0, duration: 10 };
+  const trace = {
+    name: "loop",
+    spans: [
+      { ...span, id: "root" },
+      { ...span, id: "a", parent: "b" },
+      { ...span, id: "b", parent: "a" },
+    ],
+  };
+  assert.throws(() => validate(trace), /Circular/);
+  trace.spans[1].parent = null;
+  assert.throws(() => validate(trace), /one root/);
 });
