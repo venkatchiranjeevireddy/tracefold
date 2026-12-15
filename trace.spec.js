@@ -21,10 +21,42 @@ for (const width of [1360, 390]) {
         await page.goto("http://127.0.0.1:" + server.address().port);
         const click = (name) => page.getByRole("button", { name }).click();
         await expect(page.getByText("Self 988 ms")).toBeVisible();
+        await click("Compare");
+        await expect(page.locator("button.change").first()).toContainText(
+          "payments",
+        );
+        await expect(page.locator("button.change").first()).toContainText(
+          "+900",
+        );
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(width);
+        await page.locator("button.change").first().click();
+        await page.getByLabel("Filter spans").fill("timeout");
+        await expect(page.locator(".span")).toHaveCount(1);
+        await page.getByLabel("Filter spans").fill("");
         await click("Errors");
         await expect(page.locator(".request")).toHaveCount(2);
         await click("Findings");
         await page.getByLabel(/Finding for/).fill("Check payment timeout");
+        const competing = await page.request.post(
+          page.url() + "api/traces/000000000000000000000001/notes",
+          {
+            data: {
+              version: 0,
+              text: "Other responder note",
+              state: "Investigating",
+              spanId: "5",
+            },
+          },
+        );
+        expect(competing.ok()).toBe(true);
+        await click("Save finding");
+        await expect(page.getByText("Other responder note")).toBeVisible();
+        await expect(page.getByLabel(/Finding for/)).toHaveValue(
+          "Check payment timeout",
+        );
+        await click("I reviewed the new findings");
         await click("Save finding");
         await expect(page.getByRole("dialog")).toHaveCount(0);
         await page.reload();
@@ -44,13 +76,11 @@ for (const width of [1360, 390]) {
         await click(/^Import$/);
         await expect(page.getByRole("alert")).toContainText("Invalid JSON");
         json.name = "POST /replayed";
-        await page
-          .getByLabel("Choose JSON file")
-          .setInputFiles({
-            name: "trace.json",
-            mimeType: "application/json",
-            buffer: Buffer.from(JSON.stringify(json)),
-          });
+        await page.getByLabel("Choose JSON file").setInputFiles({
+          name: "trace.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(json)),
+        });
         await click(/^Import$/);
         await expect(
           page.getByRole("heading", { name: json.name }),

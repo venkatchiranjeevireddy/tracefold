@@ -641,3 +641,198 @@ article small {
     margin-bottom: 3px;
   }
 }
+.compareHeader,
+.modes,
+.legend,
+.changeValue,
+.legend span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.compareHeader {
+  margin: 0 22px 13px;
+  padding: 14px 18px;
+  border-radius: 10px;
+  border: 1px solid #dddaf6;
+  background: linear-gradient(100deg, #f5f3ff, #fbfaff);
+  justify-content: space-between;
+}
+.compareHeader small {
+  font-size: 10px;
+  letter-spacing: 0.4px;
+  color: #56527b;
+  white-space: normal;
+}
+.changeValue strong {
+  font-size: 22px;
+  letter-spacing: -0.6px;
+}
+.changeValue {
+  margin-top: 4px;
+}
+.changeValue span {
+  background: white;
+  border-radius: 6px;
+  font: 500 12px "IBM Plex Mono";
+  padding: 4px 6px;
+}
+.increase {
+  color: #b13f33;
+}
+.decrease {
+  color: #0a755e;
+}
+.lead {
+  display: grid;
+  gap: 4px;
+  background: none;
+  text-align: left;
+  padding: 6px 12px;
+  border: 0;
+  border-left: 2px solid #d3cef5;
+  border-radius: 0;
+  color: #483bbe;
+  overflow-wrap: anywhere;
+}
+.modes {
+  padding: 0 22px 12px;
+  gap: 4px;
+}
+.modes button {
+  font-size: 12px;
+  padding: 8px 12px;
+  border: 0;
+}
+.modes button[aria-pressed="true"] {
+  color: var(--accent);
+  background: #eceafe;
+}
+.modes input {
+  margin-left: auto;
+  width: 164px;
+  font-size: 12px;
+  padding: 8px 10px;
+}
+.noRef {
+  margin: 0 22px 12px;
+}
+.changes {
+  padding: 20px 22px;
+  border-top: 1px solid var(--line);
+}
+.legend {
+  flex-wrap: wrap;
+}
+.legend strong {
+  margin-right: auto;
+}
+.legend span {
+  font-size: 12px;
+  gap: 6px;
+}
+.legend i,
+.pair div {
+  background: #6251d8;
+  border-radius: 3px;
+}
+.legend span:last-child i,
+.pair div + div {
+  background: #afb6cd;
+}
+.change {
+  width: 100%;
+  display: grid;
+  align-items: center;
+  grid-template-columns: 32% 1fr 72px 70px 68px;
+  text-align: right;
+  font-size: 12px;
+  gap: 7px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 14px 0;
+}
+.change > div:first-child,
+.change > span:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.change > div:first-child small {
+  display: block;
+  white-space: normal;
+  font: 11px/1.5 "Inter Variable";
+  margin-top: 3px;
+  color: var(--muted);
+}
+.pair {
+  display: grid;
+  gap: 4px;
+}
+.pair div {
+  height: 7px;
+}
+.labels {
+  margin-top: 18px;
+  color: var(--muted);
+  font-size: 11px;
+}
+@media (max-width: 670px) {
+  .compareHeader {
+    margin: 0 12px 10px;
+    padding: 12px;
+    gap: 8px;
+    align-items: start;
+    flex-direction: column;
+  }
+  .lead {
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    border: none;
+    font-size: 12px;
+    justify-content: start;
+  }
+  .compareHeader small {
+    font-size: 9px;
+  }
+  .changeValue strong {
+    font-size: 18px;
+  }
+  .modes {
+    padding: 0 12px 10px;
+  }
+  .modes input {
+    width: 39%;
+  }
+  .modes button {
+    padding-inline: 8px;
+  }
+  .changes {
+    padding: 14px 12px;
+  }
+  .change {
+    grid-template-columns: 1fr 52px 48px 52px;
+    gap: 4px;
+    font-size: 11px;
+  }
+  .pair,
+  .labels span:nth-child(2) {
+    display: none;
+  }
+  .change small,
+  .change > div:first-child small {
+    font-size: 10px;
+  }
+  .legend strong {
+    width: 100%;
+  }
+  .noRef {
+    margin-inline: 14px;
+  }
+  .change small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

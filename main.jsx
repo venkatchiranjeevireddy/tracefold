@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useRef } from "react";
+import Changes from "./Changes.jsx";
+import { compare } from "./comparison.js";
+import React, { useMemo, useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowUpFromLine,
@@ -51,7 +53,8 @@ async function api(path = "", body) {
       : {}),
   });
   const json = await res.json();
-  if (!res.ok) throw new Error(json.error);
+  if (!res.ok)
+    throw Object.assign(new Error(json.error), { latest: json.latest });
   return json;
 }
 function Modal({ title, close, children }) {
@@ -156,6 +159,8 @@ function Import({ close, done }) {
   );
 }
 function Investigation({ trace, span, done, close }) {
+  const [latest, setLatest] = useState(trace);
+  const [review, setReview] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(e) {
@@ -166,11 +171,15 @@ function Investigation({ trace, span, done, close }) {
       done(
         await api("/" + trace._id + "/notes", {
           ...fields,
-          version: trace.version,
+          version: latest.version,
           spanId: span.id,
         }),
       );
     } catch (err) {
+      if (err.latest) {
+        setLatest(err.latest);
+        setReview(true);
+      }
       setError(err.message);
     } finally {
       setBusy(false);
@@ -180,11 +189,14 @@ function Investigation({ trace, span, done, close }) {
     <Modal
       title="Investigation"
       close={() => {
-        if (!busy) close();
+        if (!busy) {
+          if (latest !== trace) done(latest);
+          else close();
+        }
       }}
     >
       <h3>{trace.name}</h3>
-      {trace.notes.map((n, k) => (
+      {latest.notes.map((n, k) => (
         <article key={k}>
           <strong>{n.state}</strong> ·{" "}
           {trace.spans.find((s) => s.id === n.spanId)?.operation}
@@ -195,7 +207,12 @@ function Investigation({ trace, span, done, close }) {
       <form onSubmit={submit}>
         <label>
           Status
-          <select name="state" defaultValue="Investigating">
+          <select
+            name="state"
+            defaultValue={
+              trace.state === "Resolved" ? "Resolved" : "Investigating"
+            }
+          >
             <option>Investigating</option>
             <option>Resolved</option>
           </select>
@@ -211,7 +228,18 @@ function Investigation({ trace, span, done, close }) {
           />
         </label>
         {error && <p role="alert">{error}</p>}
-        <button disabled={busy} className="primary">
+        {review && (
+          <button
+            type="button"
+            onClick={() => {
+              setReview(false);
+              setError("");
+            }}
+          >
+            I reviewed the new findings
+          </button>
+        )}
+        <button disabled={busy || review} className="primary">
           Save finding
         </button>
       </form>
@@ -223,13 +251,26 @@ function Waterfall({ trace, traces, save }) {
   const [selected, setSelected] = useState((errors[0] || slowest).id);
   const [modal, setModal] = useState(false);
   const span = rows.find((s) => s.id === selected);
-  const baseline = traces.find(
-    (i) =>
-      i.name === trace.name &&
-      i._id !== trace._id &&
-      !i.spans.some((s) => s.error),
+  const comparison = useMemo(() => compare(trace, traces), [trace, traces]);
+  const [mode, setMode] = useState("Waterfall");
+  const [focus, setFocus] = useState("");
+  const visibleRows = rows.filter(
+    (s) =>
+      !focus ||
+      [s.operation, s.service, s.error]
+        .join(" ")
+        .toLowerCase()
+        .includes(focus.toLowerCase()),
   );
-  const diff = duration - (baseline?.spans[0].duration || 0);
+  const jump = (id) => {
+    setFocus("");
+    setSelected(id);
+    setMode("Waterfall");
+    requestAnimationFrame(() =>
+      document.querySelector(".span[aria-pressed=true]")?.focus(),
+    );
+  };
+  const lead = comparison?.rows.find((r) => r.delta > 0);
   const services = [...new Set(rows.map((s) => s.service))];
   return (
     <section className="board">
@@ -267,91 +308,156 @@ function Waterfall({ trace, traces, save }) {
           <span>{services.length} services</span>
           <span>{trace.state}</span>
         </div>
-        {baseline && (
-          <div className="delta">
-            {diff > 0 ? "+" : ""}
-            {ms(diff)} vs successful request{" "}
-            <b>{ms(baseline.spans[0].duration)}</b>
-          </div>
-        )}
       </div>
-      <div className="scroll">
-        <div className="chart">
-          <div className="grid axis">
-            <span>SERVICE / OPERATION</span>
-            <div className="scale">
-              {[0, 1, 2, 3, 4].map((i) => (
-                <small key={i}>{Math.round((duration * i) / 4)}</small>
-              ))}
-            </div>
-            <span>TIME (MS)</span>
-          </div>
-          {rows.map((s) => {
-            const color = s.error
-              ? "#dc4d48"
-              : colors[services.indexOf(s.service) % colors.length];
-            return (
-              <button
-                key={s.id}
-                aria-pressed={selected === s.id}
-                className="grid span"
-                onClick={() => setSelected(s.id)}
+      {comparison && (
+        <div className="compareHeader">
+          <div>
+            <small>
+              SUCCESSFUL MEDIAN · {comparison.count}{" "}
+              {comparison.count === 1 ? "REQUEST" : "REQUESTS"}
+            </small>
+            <div className="changeValue">
+              <strong>{ms(comparison.reference)}</strong>
+              <span
+                className={
+                  comparison.delta > 0
+                    ? "increase"
+                    : comparison.delta < 0
+                      ? "decrease"
+                      : ""
+                }
               >
-                <div
-                  className="op"
-                  style={{ paddingLeft: Math.min(s.depth, 4) * 10 }}
-                >
-                  <i style={{ background: color }} />
-                  <span>
-                    <strong>{s.service}</strong>
-                    <small>{s.operation}</small>
-                  </span>
-                  {s.error && <TriangleAlert />}
-                </div>
-                <div className="track">
-                  <div
-                    className="bar"
-                    style={{
-                      background: color,
-                      left: (s.start / duration) * 100 + "%",
-                      width: (s.duration / duration) * 100 + "%",
-                    }}
-                  />
-                </div>
-                <small>{s.duration.toLocaleString("en-US")}</small>
-              </button>
-            );
-          })}
+                {comparison.delta > 0 ? "+" : ""}
+                {ms(comparison.delta)}
+              </span>
+            </div>
+          </div>
+          {lead && (
+            <button className="lead" onClick={() => jump(lead.ids[0])}>
+              <small>LARGEST SELF-TIME INCREASE</small>
+              <strong>
+                {lead.service} · +{ms(lead.delta)}
+              </strong>
+            </button>
+          )}
         </div>
-      </div>
-      <div className="details">
-        <div className="between">
-          <strong>
-            {span.service} / {span.operation}
-          </strong>
-          <button onClick={() => setModal(true)}>
-            <NotebookPen />
-            Findings ({trace.notes.length})
+      )}
+      <div className="modes">
+        {["Waterfall", "Compare"].map((m) => (
+          <button
+            key={m}
+            aria-pressed={mode === m}
+            onClick={() => setMode(m)}
+            disabled={m === "Compare" && !comparison}
+          >
+            {m}
           </button>
-        </div>
-        {span.error && (
-          <p className="warning">
-            <TriangleAlert />
-            {span.error}
-          </p>
+        ))}
+        {mode === "Waterfall" && (
+          <input
+            type="search"
+            aria-label="Filter spans"
+            value={focus}
+            placeholder="Filter spans"
+            onChange={(e) => setFocus(e.target.value)}
+          />
         )}
-        <div className="metrics">
-          <span>Start {ms(span.start)}</span>
-          <span>Self {ms(span.self)}</span>
-          <span>
-            {Math.round((100 * span.duration) / duration)}% of request
-          </span>
-        </div>
-        <p>
-          Largest self time · <b>{slowest.service}</b> spent {ms(slowest.self)}{" "}
-          outside recorded child calls.
-        </p>
       </div>
+      {!comparison && (
+        <p className="noRef">
+          Comparison needs another successful{" "}
+          {trace.sample ? "sample" : "import"} with the same request name and
+          root operation.
+        </p>
+      )}
+      {mode === "Compare" && comparison ? (
+        <Changes result={comparison} jump={jump} />
+      ) : (
+        <>
+          <div className="scroll">
+            <div className="chart">
+              <div className="grid axis">
+                <span>SERVICE / OPERATION</span>
+                <div className="scale">
+                  {[0, 1, 2, 3, 4].map((i) => (
+                    <small key={i}>{Math.round((duration * i) / 4)}</small>
+                  ))}
+                </div>
+                <span>TIME (MS)</span>
+              </div>
+              {!visibleRows.length && (
+                <p className="noRef">
+                  No matching spans. Clear the filter to see all operations.
+                </p>
+              )}
+              {visibleRows.map((s) => {
+                const color = s.error
+                  ? "#dc4d48"
+                  : colors[services.indexOf(s.service) % colors.length];
+                return (
+                  <button
+                    key={s.id}
+                    aria-pressed={selected === s.id}
+                    className="grid span"
+                    onClick={() => setSelected(s.id)}
+                  >
+                    <div
+                      className="op"
+                      style={{ paddingLeft: Math.min(s.depth, 4) * 10 }}
+                    >
+                      <i style={{ background: color }} />
+                      <span>
+                        <strong>{s.service}</strong>
+                        <small>{s.operation}</small>
+                      </span>
+                      {s.error && <TriangleAlert />}
+                    </div>
+                    <div className="track">
+                      <div
+                        className="bar"
+                        style={{
+                          background: color,
+                          left: (s.start / duration) * 100 + "%",
+                          width: (s.duration / duration) * 100 + "%",
+                        }}
+                      />
+                    </div>
+                    <small>{s.duration.toLocaleString("en-US")}</small>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="details">
+            <div className="between">
+              <strong>
+                {span.service} / {span.operation}
+              </strong>
+              <button onClick={() => setModal(true)}>
+                <NotebookPen />
+                Findings ({trace.notes.length})
+              </button>
+            </div>
+            {span.error && (
+              <p className="warning">
+                <TriangleAlert />
+                {span.error}
+              </p>
+            )}
+            <div className="metrics">
+              <span>Start {ms(span.start)}</span>
+              <span>Self {ms(span.self)}</span>
+              <span>
+                {Math.round((100 * span.duration) / duration)}% of request
+              </span>
+            </div>
+            <p>
+              Largest self time · <b>{slowest.service}</b> spent{" "}
+              {ms(slowest.self)} outside recorded child calls.
+            </p>
+          </div>
+        </>
+      )}
       {modal && (
         <Investigation
           trace={trace}
@@ -386,7 +492,8 @@ function App() {
         setError("");
       }
     } catch {
-      setError("Could not load traces. Check the server and refresh.");
+      if (seq === request.current)
+        setError("Could not load traces. Check the server and refresh.");
     } finally {
       if (seq === request.current) setLoading(false);
     }
@@ -418,7 +525,11 @@ function App() {
   const visible = items.filter(
     (t) =>
       (!cases || t.notes.length) &&
-      [t.name, ...t.spans.map((s) => s.service), ...t.notes.map((n) => n.text)]
+      [
+        t.name,
+        ...t.spans.flatMap((s) => [s.service, s.operation, s.error]),
+        ...t.notes.map((n) => n.text),
+      ]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase()) &&
