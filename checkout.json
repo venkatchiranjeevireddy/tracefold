@@ -1,0 +1,77 @@
+{
+  "name": "POST /checkout",
+  "spans": [
+    {
+      "id": "0",
+      "parent": null,
+      "service": "gateway",
+      "operation": "POST /checkout",
+      "start": 0,
+      "duration": 1280,
+      "error": ""
+    },
+    {
+      "id": "1",
+      "parent": "0",
+      "service": "auth",
+      "operation": "Verify session",
+      "start": 12,
+      "duration": 54,
+      "error": ""
+    },
+    {
+      "id": "2",
+      "parent": "0",
+      "service": "orders",
+      "operation": "Create order",
+      "start": 76,
+      "duration": 1192,
+      "error": ""
+    },
+    {
+      "id": "3",
+      "parent": "2",
+      "service": "inventory",
+      "operation": "Reserve stock",
+      "start": 90,
+      "duration": 92,
+      "error": ""
+    },
+    {
+      "id": "4",
+      "parent": "2",
+      "service": "pricing",
+      "operation": "Calculate tax",
+      "start": 96,
+      "duration": 63,
+      "error": ""
+    },
+    {
+      "id": "5",
+      "parent": "2",
+      "service": "payments",
+      "operation": "Authorize card",
+      "start": 196,
+      "duration": 1020,
+      "error": "Upstream timeout after 1,000 ms"
+    },
+    {
+      "id": "6",
+      "parent": "5",
+      "service": "vault",
+      "operation": "Read token",
+      "start": 205,
+      "duration": 32,
+      "error": ""
+    },
+    {
+      "id": "7",
+      "parent": "2",
+      "service": "postgres",
+      "operation": "Write order state",
+      "start": 1222,
+      "duration": 31,
+      "error": ""
+    }
+  ]
+}
