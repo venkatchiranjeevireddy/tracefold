@@ -1,0 +1,566 @@
+import React, { useState, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  ArrowUpFromLine,
+  Download,
+  RefreshCw,
+  Search,
+  X,
+  Activity,
+  NotebookPen,
+  TriangleAlert,
+  Route,
+  Clock3,
+} from "lucide-react";
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource/ibm-plex-mono/latin-500.css";
+import "./style.css";
+import { analyze, validate } from "./trace.js";
+import { examples } from "./examples.js";
+
+const colors = [
+  "#6052df",
+  "#139c93",
+  "#367bde",
+  "#cb8421",
+  "#aa56ce",
+  "#e05a51",
+  "#269782",
+  "#738297",
+];
+const ms = (n) => n.toLocaleString("en-US") + " ms";
+function download(name, data) {
+  const url = URL.createObjectURL(
+    new Blob([data], { type: "application/json" }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function api(path = "", body) {
+  const res = await fetch("/api/traces" + path, {
+    signal: AbortSignal.timeout(9000),
+    ...(body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : {}),
+  });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error);
+  return json;
+}
+function Modal({ title, close, children }) {
+  const ref = useRef();
+  useEffect(() => {
+    ref.current.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <div className="between">
+        <h2>{title}</h2>
+        <button aria-label="Close" onClick={close}>
+          <X />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+function Import({ close, done }) {
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function upload(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      if (new Blob([value]).size > 131072)
+        throw Error("Choose a JSON file under 128 KB.");
+      const data = validate(JSON.parse(value));
+      done(await api("", data));
+    } catch (err) {
+      setError(
+        err instanceof SyntaxError
+          ? "Invalid JSON. Check the example format."
+          : err.message,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal
+      title="Import trace"
+      close={() => {
+        if (!busy) close();
+      }}
+    >
+      <p>
+        Use a single request with relative times in milliseconds. Remove
+        personal data and secrets first.
+      </p>
+      <form onSubmit={upload}>
+        <input
+          type="file"
+          accept=".json,application/json"
+          aria-label="Choose JSON file"
+          onChange={async (e) => {
+            const f = e.target.files[0];
+            if (!f) return;
+            setError("");
+            setValue("");
+            if (f.size > 131072) return setError("File exceeds 128 KB.");
+            try {
+              setValue(await f.text());
+            } catch {
+              setError("Cannot read file.");
+            }
+          }}
+        />
+        <textarea
+          aria-label="Trace JSON"
+          placeholder="Or paste trace JSON here"
+          required
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+        {error && <p role="alert">{error}</p>}
+        <div className="between">
+          <button
+            type="button"
+            onClick={() => {
+              setValue(JSON.stringify(examples[1], null, 2));
+              setError("");
+            }}
+          >
+            Load example
+          </button>
+          <button disabled={busy} className="primary">
+            Import
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+function Investigation({ trace, span, done, close }) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    const fields = Object.fromEntries(new FormData(e.currentTarget));
+    try {
+      done(
+        await api("/" + trace._id + "/notes", {
+          ...fields,
+          version: trace.version,
+          spanId: span.id,
+        }),
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal
+      title="Investigation"
+      close={() => {
+        if (!busy) close();
+      }}
+    >
+      <h3>{trace.name}</h3>
+      {trace.notes.map((n, k) => (
+        <article key={k}>
+          <strong>{n.state}</strong> ·{" "}
+          {trace.spans.find((s) => s.id === n.spanId)?.operation}
+          <p>{n.text}</p>
+          <small>{new Date(n.at).toLocaleString()}</small>
+        </article>
+      ))}
+      <form onSubmit={submit}>
+        <label>
+          Status
+          <select name="state" defaultValue="Investigating">
+            <option>Investigating</option>
+            <option>Resolved</option>
+          </select>
+        </label>
+        <label>
+          Finding for {span.service} · {span.operation}
+          <textarea
+            name="text"
+            required
+            minLength="4"
+            maxLength="800"
+            placeholder="What did you observe? What should be checked next?"
+          />
+        </label>
+        {error && <p role="alert">{error}</p>}
+        <button disabled={busy} className="primary">
+          Save finding
+        </button>
+      </form>
+    </Modal>
+  );
+}
+function Waterfall({ trace, traces, save }) {
+  const { rows, errors, slowest, duration } = analyze(trace);
+  const [selected, setSelected] = useState((errors[0] || slowest).id);
+  const [modal, setModal] = useState(false);
+  const span = rows.find((s) => s.id === selected);
+  const baseline = traces.find(
+    (i) =>
+      i.name === trace.name &&
+      i._id !== trace._id &&
+      !i.spans.some((s) => s.error),
+  );
+  const diff = duration - (baseline?.spans[0].duration || 0);
+  const services = [...new Set(rows.map((s) => s.service))];
+  return (
+    <section className="board">
+      <div className="overview">
+        <div className="between">
+          <div className="name">
+            <h2>{trace.name}</h2>
+            <span className={errors.length ? "bad" : "good"}>
+              {errors.length ? "Error" : "OK"}
+            </span>
+          </div>
+          <button
+            aria-label="Export trace"
+            title="Export trace JSON"
+            onClick={() =>
+              download(
+                "trace-" + trace._id + ".json",
+                JSON.stringify(
+                  { name: trace.name, spans: trace.spans },
+                  null,
+                  2,
+                ),
+              )
+            }
+          >
+            <Download />
+          </button>
+        </div>
+        <div className="metrics">
+          <span>
+            <Clock3 />
+            {ms(duration)}
+          </span>
+          <span>{rows.length} spans</span>
+          <span>{services.length} services</span>
+          <span>{trace.state}</span>
+        </div>
+        {baseline && (
+          <div className="delta">
+            {diff > 0 ? "+" : ""}
+            {ms(diff)} vs successful request{" "}
+            <b>{ms(baseline.spans[0].duration)}</b>
+          </div>
+        )}
+      </div>
+      <div className="scroll">
+        <div className="chart">
+          <div className="grid axis">
+            <span>SERVICE / OPERATION</span>
+            <div className="scale">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <small key={i}>{Math.round((duration * i) / 4)}</small>
+              ))}
+            </div>
+            <span>TIME (MS)</span>
+          </div>
+          {rows.map((s) => {
+            const color = s.error
+              ? "#dc4d48"
+              : colors[services.indexOf(s.service) % colors.length];
+            return (
+              <button
+                key={s.id}
+                aria-pressed={selected === s.id}
+                className="grid span"
+                onClick={() => setSelected(s.id)}
+              >
+                <div
+                  className="op"
+                  style={{ paddingLeft: Math.min(s.depth, 4) * 10 }}
+                >
+                  <i style={{ background: color }} />
+                  <span>
+                    <strong>{s.service}</strong>
+                    <small>{s.operation}</small>
+                  </span>
+                  {s.error && <TriangleAlert />}
+                </div>
+                <div className="track">
+                  <div
+                    className="bar"
+                    style={{
+                      background: color,
+                      left: (s.start / duration) * 100 + "%",
+                      width: (s.duration / duration) * 100 + "%",
+                    }}
+                  />
+                </div>
+                <small>{s.duration.toLocaleString("en-US")}</small>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="details">
+        <div className="between">
+          <strong>
+            {span.service} / {span.operation}
+          </strong>
+          <button onClick={() => setModal(true)}>
+            <NotebookPen />
+            Findings ({trace.notes.length})
+          </button>
+        </div>
+        {span.error && (
+          <p className="warning">
+            <TriangleAlert />
+            {span.error}
+          </p>
+        )}
+        <div className="metrics">
+          <span>Start {ms(span.start)}</span>
+          <span>Self {ms(span.self)}</span>
+          <span>
+            {Math.round((100 * span.duration) / duration)}% of request
+          </span>
+        </div>
+        <p>
+          Largest self time · <b>{slowest.service}</b> spent {ms(slowest.self)}{" "}
+          outside recorded child calls.
+        </p>
+      </div>
+      {modal && (
+        <Investigation
+          trace={trace}
+          span={span}
+          close={() => setModal(false)}
+          done={(saved) => {
+            save(saved);
+            setModal(false);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+function App() {
+  const [items, setItems] = useState([]);
+  const [id, setId] = useState("");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("All");
+  const [cases, setCases] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [modal, setModal] = useState(false);
+  const request = useRef(0);
+  async function load() {
+    const seq = ++request.current;
+    setLoading(true);
+    try {
+      const data = await api();
+      if (seq === request.current) {
+        setItems(data);
+        setError("");
+      }
+    } catch {
+      setError("Could not load traces. Check the server and refresh.");
+    } finally {
+      if (seq === request.current) setLoading(false);
+    }
+  }
+  useEffect(() => {
+    load();
+  }, []);
+  function reset(view = false) {
+    setQuery("");
+    setFilter("All");
+    setCases(view);
+    setId("");
+  }
+  function save(t) {
+    request.current++;
+    setLoading(false);
+    setError("");
+    setModal(false);
+    setItems((old) =>
+      old.some((x) => x._id === t._id)
+        ? old.map((x) => (x._id === t._id ? t : x))
+        : [t, ...old],
+    );
+    setQuery("");
+    setFilter("All");
+    setId(t._id);
+    if (!t.notes.length) setCases(false);
+  }
+  const visible = items.filter(
+    (t) =>
+      (!cases || t.notes.length) &&
+      [t.name, ...t.spans.map((s) => s.service), ...t.notes.map((n) => n.text)]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()) &&
+      (filter === "All" ||
+        (filter === "Errors"
+          ? t.spans.some((s) => s.error)
+          : filter === "Slow"
+            ? t.spans[0].duration >= 500
+            : t.state === filter)),
+  );
+  const current = visible.find((t) => t._id === id) || visible[0];
+  return (
+    <>
+      <header>
+        <nav>
+          <button className="brand" onClick={() => reset()}>
+            <b>
+              <i />
+              <i />
+              <i />
+            </b>
+            Tracefold
+          </button>
+          <button className={!cases ? "active" : ""} onClick={() => reset()}>
+            <Activity />
+            Explorer
+          </button>
+          <button className={cases ? "active" : ""} onClick={() => reset(true)}>
+            <NotebookPen />
+            Investigations
+          </button>
+          <aside>
+            <i className={error ? "offline" : ""} />
+            {loading ? "Syncing" : error ? "Offline" : "Connected"}
+          </aside>
+        </nav>
+      </header>
+      <main>
+        <div className="between heading">
+          <h1>{cases ? "Investigations" : "Request explorer"}</h1>
+          <div className="actions">
+            <button aria-label="Refresh" disabled={loading} onClick={load}>
+              <RefreshCw />
+            </button>
+            <button className="primary" onClick={() => setModal(true)}>
+              <ArrowUpFromLine />
+              Import trace
+            </button>
+          </div>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        <div className="layout">
+          <section className="list">
+            <div className="tools">
+              <label>
+                <Search />
+                <input
+                  type="search"
+                  aria-label="Search traces"
+                  placeholder="Search requests or services"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </label>
+              <div className="filters">
+                {(cases
+                  ? ["All", "Investigating", "Resolved"]
+                  : ["All", "Errors", "Slow"]
+                ).map((f) => (
+                  <button
+                    key={f}
+                    className={filter === f ? "active" : ""}
+                    onClick={() => setFilter(f)}
+                  >
+                    {f === "Slow" ? "≥ 500 ms" : f}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="requests">
+              {visible.map((t) => {
+                const failed = t.spans.some((s) => s.error);
+                return (
+                  <button
+                    className="request"
+                    aria-pressed={current?._id === t._id}
+                    key={t._id}
+                    onClick={() => setId(t._id)}
+                  >
+                    <div className="between">
+                      <strong>{t.name}</strong>
+                      <small>{ms(t.spans[0].duration)}</small>
+                    </div>
+                    <div className="between">
+                      <span>
+                        <i className={failed ? "offline" : ""} />
+                        {cases ? t.state : failed ? "Error" : "OK"} ·{" "}
+                        {t.spans.length} spans
+                      </span>
+                      <small>
+                        {t.sample
+                          ? "Sample " + Number.parseInt(t._id, 16)
+                          : new Date(t.createdAt).toLocaleTimeString()}
+                      </small>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            {!visible.length && (
+              <p>{loading ? "Loading…" : "No requests found"}</p>
+            )}
+          </section>
+          {current ? (
+            <Waterfall
+              key={current._id}
+              trace={current}
+              traces={items}
+              save={save}
+            />
+          ) : (
+            <section className="empty">
+              <Route />
+              <h2>
+                {loading
+                  ? "Loading requests…"
+                  : cases
+                    ? "No matching investigations"
+                    : "No matching traces"}
+              </h2>
+              <p>
+                {cases
+                  ? "Select a span in Explorer and save a finding to start."
+                  : "Try another search or import a JSON trace."}
+              </p>
+              <button onClick={() => reset()}>Show all traces</button>
+            </section>
+          )}
+        </div>
+      </main>
+      {modal && <Import close={() => setModal(false)} done={save} />}
+    </>
+  );
+}
+createRoot(document.getElementById("root")).render(<App />);
