@@ -1100,3 +1100,277 @@ dialog {
     flex-wrap: wrap;
   }
 }
+body {
+  --accent: #ffad89;
+  --action: #ff8459;
+  --active: #36271f;
+  --on-action: #251910;
+  --pin: #fa7243;
+}
+body[data-theme="light"],
+.gate {
+  --canvas: #f7f6f2;
+  --paper: #fffefa;
+  --surface: #f4f2ec;
+  --hover: #eeece6;
+  --text: #21211f;
+  --line: #deddd6;
+  --accent: #ac3813;
+  --action: #262521;
+  --active: #fff0e6;
+  --muted: #62615c;
+  --pin: #fa4b18;
+  --on-action: #fff;
+  --error: #ab2922;
+  color-scheme: light;
+}
+section,
+button,
+input,
+textarea,
+select,
+.compareHeader,
+dialog {
+  border-radius: 5px;
+}
+nav .active {
+  background: transparent;
+  box-shadow: inset 0 -2px #ff5422;
+  border-radius: 0;
+  height: 100%;
+}
+.brand b {
+  background: #fb4a19;
+  border-radius: 3px;
+}
+.brand i {
+  background: white;
+}
+nav .account {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font: 500 13px "IBM Plex Mono";
+  padding: 9px;
+}
+.heading h1 {
+  letter-spacing: -0.055em;
+}
+.gate {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  min-height: 100svh;
+  background: var(--canvas);
+  color: var(--text);
+}
+.plate {
+  background: #ff5928;
+  color: #231e1a;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 3.6vw;
+  overflow: hidden;
+  background-image: radial-gradient(#60200740 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+.word {
+  font-size: 9.3vw;
+  font-weight: 690;
+  letter-spacing: -0.085em;
+  line-height: 0.95;
+}
+.word span {
+  display: inline-block;
+}
+.plate svg {
+  width: 100%;
+  height: auto;
+  max-height: 62vh;
+}
+.caption,
+.kicker {
+  font: 500 12px "IBM Plex Mono";
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+}
+.caption {
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid;
+  padding-top: 15px;
+}
+.kicker {
+  color: var(--accent);
+}
+.credentials {
+  display: grid;
+  place-items: center;
+  padding: 32px 7%;
+}
+.credentials form {
+  width: min(100%, 365px);
+  margin: 0;
+  gap: 19px;
+}
+.credentials h1 {
+  font-size: clamp(38px, 4vw, 60px);
+  font-weight: 560;
+  line-height: 1;
+  letter-spacing: -0.065em;
+}
+.credentials p,
+.drawer p {
+  line-height: 1.55;
+  color: var(--muted);
+  margin-bottom: 12px;
+}
+.credentials p[role="alert"],
+.drawer p[role="alert"] {
+  color: var(--error);
+}
+.credentials input,
+.credentials button {
+  width: 100%;
+  height: 49px;
+  font-size: 16px;
+}
+.credentials label {
+  font-weight: 530;
+}
+.credentials input {
+  border-color: #cbc9bf;
+  font-weight: 400;
+}
+.credentials .primary {
+  justify-content: space-between;
+  padding-inline: 20px;
+  margin-top: 6px;
+}
+.credentials .switch {
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 5px;
+  font-size: 14px;
+}
+.pass {
+  position: relative;
+}
+.pass input {
+  padding-right: 50px;
+}
+.pass button {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 48px;
+  border: none;
+  background: none;
+}
+.drawer {
+  margin: 0 0 0 auto;
+  max-height: none;
+  height: 100dvh;
+  width: min(100%, 440px);
+  max-width: none;
+  border-radius: 0;
+  animation: none;
+  overflow-wrap: anywhere;
+}
+.drawer fieldset {
+  border: 0;
+  margin: 28px 0;
+  padding: 0;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+}
+.drawer label,
+.drawer .between {
+  margin: 16px 0;
+}
+.drawer h3 {
+  margin: 18px 0;
+}
+.member {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+  flex-wrap: wrap;
+}
+.member strong {
+  margin-right: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .layer0 {
+    animation: float 4s ease-in-out infinite alternate;
+  }
+  .layer2 {
+    animation: float 4s ease-in-out infinite alternate-reverse;
+  }
+  @keyframes float {
+    from {
+      transform: translateY(6px);
+    }
+    to {
+      transform: translateY(-12px);
+    }
+  }
+}
+@media (max-width: 700px) {
+  .gate {
+    display: flex;
+    flex-direction: column;
+  }
+  .plate {
+    flex-direction: row;
+    align-items: center;
+    position: relative;
+    min-height: 150px;
+    padding: 6vw;
+  }
+  .word {
+    font-size: 10vw;
+  }
+  .plate svg {
+    position: absolute;
+    right: -5%;
+    width: 52%;
+    max-height: 200px;
+  }
+  .caption {
+    display: none;
+  }
+  .credentials {
+    flex: 1;
+  }
+  .credentials form {
+    gap: 14px;
+  }
+  nav {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 0;
+    padding-top: 6px;
+  }
+  nav .brand {
+    order: -2;
+    margin-right: auto;
+  }
+  nav .brand b {
+    display: grid;
+  }
+  nav .account,
+  nav .theme {
+    order: -1;
+    min-height: 38px;
+    min-width: 42px;
+  }
+  nav button:nth-child(2),
+  nav button:nth-child(3) {
+    width: 48%;
+    height: 43px;
+    font-size: 13px;
+  }
+  nav button svg {
+    display: block;
+  }
+}

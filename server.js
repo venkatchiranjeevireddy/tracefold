@@ -1,3 +1,5 @@
+import helmet from "helmet";
+import { access, initAccess } from "./auth.js";
 import express from "express";
 import { MongoClient, ObjectId } from "mongodb";
 import { pathToFileURL } from "node:url";
@@ -5,6 +7,7 @@ import { validate } from "./trace.js";
 import { examples } from "./examples.js";
 
 export async function initialize(db) {
+  await initAccess(db);
   const traces = db.collection("traces");
   await traces.createIndex({ createdAt: -1 });
   for (const [i, sample] of examples.entries()) {
@@ -23,10 +26,23 @@ export async function initialize(db) {
       { upsert: true },
     );
   }
-  return traces;
+  return { traces, db };
 }
-export function createApp(traces) {
+export function createApp({ traces, db }) {
   const app = express();
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          upgradeInsecureRequests:
+            process.env.NODE_ENV === "production" ? [] : null,
+          scriptSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+        },
+      },
+    }),
+  );
   app.disable("x-powered-by");
   app.use("/api", express.json({ limit: "128kb" }), (req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -34,6 +50,7 @@ export function createApp(traces) {
       return res.status(415).json({ error: "Expected application/json." });
     next();
   });
+  access(app, db);
   const route = "/api/traces";
   app.get(route, async (req, res) =>
     res.json(await traces.find().sort({ createdAt: -1 }).toArray()),
@@ -70,7 +87,13 @@ export function createApp(traces) {
     if (!current) return res.status(404).json({ error: "Trace not found." });
     if (!current.spans.some((s) => s.id === spanId))
       return res.status(400).json({ error: "Unknown span." });
-    const note = { spanId, state, text: text.trim(), at: new Date() };
+    const note = {
+      author: req.user.username,
+      spanId,
+      state,
+      text: text.trim(),
+      at: new Date(),
+    };
     const result = await traces.findOneAndUpdate(
       { _id, version },
       { $push: { notes: note }, $inc: { version: 1 }, $set: { state } },
@@ -113,7 +136,7 @@ if (
     const app = createApp(await initialize(client.db()));
     const server = app.listen(
       Number(process.env.PORT || 3000),
-      "127.0.0.1",
+      process.env.HOST || "127.0.0.1",
       () =>
         console.log(
           "Tracefold running at http://127.0.0.1:" + server.address().port,
@@ -123,7 +146,7 @@ if (
       process.once(sig, () => server.close(() => client.close()));
   } catch {
     await client.close();
-    console.error("Check MongoDB and MONGODB_URI.");
+    console.error("Check MongoDB, MONGODB_URI and APP_ORIGIN.");
     process.exitCode = 1;
   }
 }

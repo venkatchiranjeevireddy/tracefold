@@ -1,3 +1,4 @@
+import Access from "./Access.jsx";
 import { motion, MotionConfig, useReducedMotion } from "motion/react";
 import Replay from "./Replay.jsx";
 import { activeAt } from "./replay.js";
@@ -58,6 +59,7 @@ async function api(path = "", body) {
         }
       : {}),
   });
+  if (res.status === 401) window.dispatchEvent(new Event("signedout"));
   const json = await res.json();
   if (!res.ok)
     throw Object.assign(new Error(json.error), { latest: json.latest });
@@ -164,7 +166,7 @@ function Import({ close, done }) {
     </Modal>
   );
 }
-function Investigation({ trace, span, done, close }) {
+function Investigation({ viewer, trace, span, done, close }) {
   const [latest, setLatest] = useState(trace);
   const [review, setReview] = useState(false);
   const [error, setError] = useState("");
@@ -207,52 +209,59 @@ function Investigation({ trace, span, done, close }) {
           <strong>{n.state}</strong> ·{" "}
           {trace.spans.find((s) => s.id === n.spanId)?.operation}
           <p>{n.text}</p>
-          <small>{new Date(n.at).toLocaleString()}</small>
+          <small>
+            {n.author && n.author + " · "}
+            {new Date(n.at).toLocaleString()}
+          </small>
         </article>
       ))}
-      <form onSubmit={submit}>
-        <label>
-          Status
-          <select
-            name="state"
-            defaultValue={
-              trace.state === "Resolved" ? "Resolved" : "Investigating"
-            }
-          >
-            <option>Investigating</option>
-            <option>Resolved</option>
-          </select>
-        </label>
-        <label>
-          Finding for {span.service} · {span.operation}
-          <textarea
-            name="text"
-            required
-            minLength="4"
-            maxLength="800"
-            placeholder="What did you observe? What should be checked next?"
-          />
-        </label>
-        {error && <p role="alert">{error}</p>}
-        {review && (
-          <button
-            type="button"
-            onClick={() => {
-              setReview(false);
-              setError("");
-            }}
-          >
-            I reviewed the new findings
+      {viewer ? (
+        <p>Read-only access · {latest.notes.length} findings</p>
+      ) : (
+        <form onSubmit={submit}>
+          <label>
+            Status
+            <select
+              name="state"
+              defaultValue={
+                trace.state === "Resolved" ? "Resolved" : "Investigating"
+              }
+            >
+              <option>Investigating</option>
+              <option>Resolved</option>
+            </select>
+          </label>
+          <label>
+            Finding for {span.service} · {span.operation}
+            <textarea
+              name="text"
+              required
+              minLength="4"
+              maxLength="800"
+              placeholder="What did you observe? What should be checked next?"
+            />
+          </label>
+          {error && <p role="alert">{error}</p>}
+          {review && (
+            <button
+              type="button"
+              onClick={() => {
+                setReview(false);
+                setError("");
+              }}
+            >
+              I reviewed the new findings
+            </button>
+          )}
+          <button disabled={busy || review} className="primary">
+            Save finding
           </button>
-        )}
-        <button disabled={busy || review} className="primary">
-          Save finding
-        </button>
-      </form>
+        </form>
+      )}
     </Modal>
   );
 }
-function Waterfall({ trace, traces, save }) {
+function Waterfall({ viewer, trace, traces, save }) {
   const { rows, errors, slowest, duration } = useMemo(
     () => analyze(trace),
     [trace],
@@ -503,6 +512,7 @@ function Waterfall({ trace, traces, save }) {
       )}
       {modal && (
         <Investigation
+          viewer={viewer}
           trace={trace}
           span={span}
           close={() => setModal(false)}
@@ -515,10 +525,10 @@ function Waterfall({ trace, traces, save }) {
     </motion.section>
   );
 }
-function App() {
+function App({ viewer, account }) {
   const reduced = useReducedMotion();
   const [dark, setDark] = useState(
-    () => localStorage.getItem("tracefold-theme") !== "light",
+    () => localStorage.getItem("tracefold-theme") === "dark",
   );
   useEffect(() => {
     document.body.dataset.theme = dark ? "dark" : "light";
@@ -624,6 +634,7 @@ function App() {
           >
             {dark ? <Sun /> : <Moon />}
           </button>
+          {account}
         </nav>
       </header>
       <main>
@@ -633,14 +644,18 @@ function App() {
             <button aria-label="Refresh" disabled={loading} onClick={load}>
               <RefreshCw />
             </button>
-            <motion.button
-              whileTap={reduced ? undefined : { scale: 0.96 }}
-              className="primary"
-              onClick={() => setModal(true)}
-            >
-              <ArrowUpFromLine />
-              Import trace
-            </motion.button>
+            {viewer ? (
+              <small>Read only</small>
+            ) : (
+              <motion.button
+                whileTap={reduced ? undefined : { scale: 0.96 }}
+                className="primary"
+                onClick={() => setModal(true)}
+              >
+                <ArrowUpFromLine />
+                Import trace
+              </motion.button>
+            )}
           </div>
         </div>
         {error && <p role="alert">{error}</p>}
@@ -717,6 +732,7 @@ function App() {
           </section>
           {current ? (
             <Waterfall
+              viewer={viewer}
               key={current._id}
               trace={current}
               traces={items}
@@ -748,6 +764,6 @@ function App() {
 }
 createRoot(document.getElementById("root")).render(
   <MotionConfig reducedMotion="user">
-    <App />
+    <Access App={App} />
   </MotionConfig>,
 );

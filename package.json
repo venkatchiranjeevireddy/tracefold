@@ -6,17 +6,23 @@
     "build": "vite build",
     "start": "node server.js",
     "test": "node --test *.test.js",
-    "test:ui": "playwright test trace.spec.js"
+    "test:ui": "playwright test trace.spec.js",
+    "setup": "node setup.js"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",
     "@fontsource/ibm-plex-mono": "^5.3.2",
+    "animejs": "^5.0.1",
+    "cookie": "^2.0.2",
     "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
     "lucide-react": "^0.468.0",
     "mongodb": "^6.22.0",
     "motion": "^12.43.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "shifty": "^3.0.6",
     "vite": "^6.4.6"
   },
   "engines": {

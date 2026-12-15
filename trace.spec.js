@@ -1,3 +1,4 @@
+import { issueInvite } from "./auth.js";
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { MongoClient } from "mongodb";
@@ -21,6 +22,16 @@ for (const width of [1360, 390]) {
         if (width === 390) await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto("http://127.0.0.1:" + server.address().port);
         const click = (name) => page.getByRole("button", { name }).click();
+        const { code } = await issueInvite(db, "admin");
+        await click("Activate account");
+        await page.getByLabel("Invitation code").fill(code);
+        await page.getByLabel("Username").fill("owner");
+        await page.locator("[name=password]").fill(randomUUID());
+        await click("Create account");
+        await click("Account and team");
+        await click("Create invite");
+        await expect(page.getByLabel(/One-time viewer/)).toHaveValue(/.{43}/);
+        await page.keyboard.press("Escape");
         await expect(page.getByText("Self 988 ms")).toBeVisible();
         const scrub = page.getByRole("slider", { name: "Trace position" });
         await expect(page.getByText("Peak 4")).toBeVisible();
@@ -35,12 +46,12 @@ for (const width of [1360, 390]) {
         await click("Pause replay");
         await click("Reset replay");
         await expect(page.getByText("Peak 4")).toBeVisible();
-        await click("Use light theme");
+        await click("Use dark theme");
         await page.reload();
         await expect(
-          page.getByRole("button", { name: "Use dark theme" }),
+          page.getByRole("button", { name: "Use light theme" }),
         ).toBeVisible();
-        await click("Use dark theme");
+        await click("Use light theme");
         await click("Compare");
         await expect(page.locator("button.change").first()).toContainText(
           "payments",
@@ -120,3 +131,62 @@ for (const width of [1360, 390]) {
     },
   );
 }
+
+test("a viewer can inspect traces until an admin disables the account", async ({
+  page,
+  browser,
+}) => {
+  const client = await new MongoClient(
+    process.env.TEST_MONGODB_URI || "mongodb://127.0.0.1:27017",
+  ).connect();
+  const db = client.db("tracefold_test_" + randomUUID());
+  let server;
+  const viewer = await browser.newPage({
+    viewport: { width: 360, height: 800 },
+  });
+  try {
+    server = createApp(await initialize(db)).listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    const url = "http://127.0.0.1:" + server.address().port;
+    const password = randomUUID();
+    const activate = async (tab, username, code) => {
+      await tab.goto(url);
+      await tab.getByText("Activate account").click();
+      await tab.fill("[name=code]", code);
+      await tab.fill("[name=username]", username);
+      await tab.fill("[name=password]", password);
+      await tab.getByText("Create account").click();
+      await expect(tab.locator(".request")).toHaveCount(6);
+    };
+    await activate(page, "owner", (await issueInvite(db, "admin")).code);
+    await page.getByLabel("Account and team").click();
+    await page.getByText("Create invite").click();
+    await activate(
+      viewer,
+      "reviewer",
+      await page.getByLabel(/One-time viewer/).inputValue(),
+    );
+    await expect(viewer.getByText("Import trace")).toHaveCount(0);
+    await viewer.getByRole("button", { name: /Findings/ }).click();
+    await expect(viewer.getByText(/Read-only access/)).toBeVisible();
+    await viewer.keyboard.press("Escape");
+    await viewer.getByLabel("Account and team").click();
+    await viewer.getByText("Sign out").click();
+    await viewer.fill("[name=username]", "reviewer");
+    await viewer.fill("[name=password]", password);
+    await viewer.getByRole("button", { name: "Sign in" }).click();
+    await expect(viewer.locator(".request")).toHaveCount(6);
+    await page.getByText("Reload", { exact: true }).click();
+    await page.getByText("Disable", { exact: true }).click();
+    await expect(page.getByText("Enable", { exact: true })).toBeVisible();
+    await viewer.reload();
+    await expect(
+      viewer.getByRole("heading", { name: "Sign in" }),
+    ).toBeVisible();
+  } finally {
+    await viewer.close();
+    server?.close();
+    await db.dropDatabase();
+    await client.close();
+  }
+});

@@ -1,3 +1,4 @@
+import { issueInvite } from "./auth.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -53,17 +54,94 @@ test("MongoDB persists findings and protects competing writes", async (t) => {
   });
   const traces = await initialize(db);
   await initialize(db);
-  assert.equal(await traces.countDocuments(), 6);
+  assert.equal(await traces.traces.countDocuments(), 6);
   const server = createApp(traces).listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   t.after(() => server.close());
   const url = "http://127.0.0.1:" + server.address().port + "/api/traces";
-  const post = (body, path = "") =>
+
+  const post = (
+    body,
+    path = "",
+    cookie = admin,
+    origin = new URL(url).origin,
+  ) =>
     fetch(url + path, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { cookie, origin, "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+  const password = randomUUID();
+  const credentials = { username: "owner", password };
+  const extract = (res) => res.headers.get("set-cookie").split(";")[0];
+  assert.equal((await fetch(url)).status, 401);
+  const { code } = await issueInvite(db, "admin");
+  const signup = await post({ ...credentials, code }, "/../activate", "");
+  assert.equal(signup.status, 200);
+  assert.match(signup.headers.get("set-cookie"), /HttpOnly/i);
+  const admin = extract(signup);
+  assert.equal(
+    (
+      await post(
+        { ...credentials, code, username: "duplicate" },
+        "/../activate",
+      )
+    ).status,
+    400,
+  );
+  const expired = await issueInvite(db, "viewer");
+  await db
+    .collection("invites")
+    .updateMany({}, { $set: { expires: new Date(0) } });
+  assert.equal(
+    (
+      await post(
+        { ...credentials, code: expired.code, username: "late" },
+        "/../activate",
+      )
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await post({}, "", admin, "https://other.example")).status,
+    403,
+  );
+  assert.equal((await post({ role: "admin" }, "/../team/invite")).status, 400);
+  const invite = await (
+    await post({ role: "viewer" }, "/../team/invite")
+  ).json();
+  const member = await post(
+    { username: "reader", password, role: "admin", code: invite.code },
+    "/../activate",
+    "",
+  );
+  const reader = extract(member);
+  const { id, role } = await member.json();
+  assert.equal(role, "viewer");
+  assert.equal((await post(examples[0], "", reader)).status, 403);
+  assert.equal((await post({}, "/../team/invite", reader)).status, 403);
+  const edit = "/../team/" + id;
+  assert.equal(
+    (await post({ role: "analyst", disabled: false }, edit)).status,
+    200,
+  );
+  assert.equal((await post(examples[0], "", reader)).status, 201);
+  assert.equal(
+    (await post({ role: "analyst", disabled: true }, edit)).status,
+    200,
+  );
+  assert.equal((await fetch(url, { headers: { cookie: reader } })).status, 401);
+  assert.equal(
+    (await post({ ...credentials, password: randomUUID() }, "/../login", ""))
+      .status,
+    401,
+  );
+  const session = extract(await post(credentials, "/../login", ""));
+  await post({}, "/../logout", session);
+  assert.equal(
+    (await fetch(url, { headers: { cookie: session } })).status,
+    401,
+  );
   assert.equal((await post({ spans: [] })).status, 400);
   assert.equal((await post({ name: "x".repeat(140000) })).status, 413);
   const saved = await post({
@@ -89,13 +167,16 @@ test("MongoDB persists findings and protects competing writes", async (t) => {
   const replies = await Promise.all([post(note, path), post(note, path)]);
   assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409]);
   const conflict = await replies.find((r) => r.status === 409).json();
+  assert.equal(conflict.latest.notes[0].author, "owner");
   assert.equal(conflict.latest.version, 1);
   assert.equal(conflict.latest.notes[0].text, note.text);
   assert.equal(
     (await post({ ...note, version: 1, state: "Resolved" }, path)).status,
     200,
   );
-  const [latest] = await (await fetch(url)).json();
+  const [latest] = await (
+    await fetch(url, { headers: { cookie: admin } })
+  ).json();
   assert.equal(latest.notes.length, 2);
   assert.equal(latest.state, "Resolved");
 });
