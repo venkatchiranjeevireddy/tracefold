@@ -4,7 +4,7 @@ A request explorer for debugging slow API calls across services. Import a reques
 
 ![Checkout trace with a payment timeout selected](explorer.png)
 
-[See the phone layout](mobile.png) · [Try the example JSON](checkout.json)
+[Sign-in screen](login.png) · [See the phone layout](mobile.png) · [Try the example JSON](checkout.json)
 
 ## Replay a request
 
@@ -34,12 +34,27 @@ cd tracefold
 docker compose up -d
 npm ci
 npm run build
+npm run setup
 npm start
 ~~~
 
-Open [127.0.0.1:3000](http://127.0.0.1:3000). The first start adds the samples. Later starts preserve saved findings. Stop Node with Ctrl+C and MongoDB with `docker compose stop`. Rebuild after editing the browser code.
+**First run only** – copy the private invitation printed by setup. It expires after 30 minutes. Running setup again before activation replaces it. Once the administrator exists, skip setup.
+
+Open [127.0.0.1:3000](http://127.0.0.1:3000), select **Activate account**, and enter the invitation, a username (3–32 characters, starting with a letter or digit, with dots, underscores and hyphens allowed) and a password of 15–128 characters. The first start adds the samples. Later starts preserve saved findings. Stop Node with Ctrl+C and MongoDB with `docker compose stop`. Rebuild after editing the browser code.
 
 The server reads `MONGODB_URI` and `PORT` from the shell. Defaults are `mongodb://127.0.0.1:27017/tracefold` and `3000`. Specify a database in the URI. Keep credentials out of Git. If startup fails, confirm MongoDB is accepting connections before running npm start again.
+
+## Team access
+
+Open the initials in the top bar to sign out or manage the team. One database represents one team. Everyone in it can read and export every trace.
+
+| Role | Permissions |
+| --- | --- |
+| Viewer | Search, replay, compare, read findings and export |
+| Analyst | Viewer permissions plus imports and new findings |
+| Admin | Analyst permissions plus invitations, role changes and account suspension |
+
+To invite a teammate, select a role and use **Create invite**. Share the single-use code privately. Select **Reload** in the drawer once they join. Disabling a member revokes their sessions. Reload the explorer after a role change to refresh controls immediately. The server checks current access on each protected request.
 
 ## A one-minute investigation
 
@@ -58,6 +73,8 @@ The analyzer sorts children by start time and advances a cursor past intervals a
 
 | File | Responsibility |
 | --- | --- |
+| setup.js and auth.js | Bootstrap one administrator, verify passwords with scrypt and enforce session and role checks |
+| Access.jsx | Account activation, sign-in, team drawer and sign-out. Anime.js animates the wordmark and Shifty opens the drawer |
 | main.jsx and style.css | React explorer, search, filters, span selection, JSON import/export and investigation forms |
 | replay.js and Replay.jsx | Compute concurrent span counts and control playback, speed and seeking |
 | comparison.js and Changes.jsx | Match successful requests, rank changes by absolute self-time difference and navigate back to the waterfall |
@@ -69,6 +86,10 @@ The browser sends JSON to Express. The server validates again and stores each tr
 
 | Endpoint | Contract |
 | --- | --- |
+| POST /api/activate and /api/login | Exchange credentials (and a code for activation) for an eight-hour HTTP-only session cookie |
+| GET /api/me and POST /api/logout | Read the current identity or revoke its session |
+| GET /api/team | Admin member list |
+| POST /api/team/invite and /api/team/:id | Admin invite creation or member role and disabled status updates |
 | GET /api/traces | Returns traces and notes, newest imports first |
 | POST /api/traces | Accepts name and spans. Returns the saved document with HTTP 201 |
 | POST /api/traces/:id/notes | Accepts spanId, version, state and text. Returns the updated document |
@@ -85,13 +106,15 @@ npx playwright install chromium
 npm run test:ui
 ~~~
 
-Twelve Node tests cover replay boundaries, concurrent span counts, median selection, repeated calls, shuffled trees, cycles, overlapping spans, invalid graphs, oversized payloads, duplicate startup seeds, missing records, version conflicts and saved findings. The Playwright tests run at 1360 and 390 pixels. They exercise playback, theme persistence, comparison navigation, filtering, draft recovery after a concurrent update, saving, reload, malformed JSON, download and reimport. Set CHROMIUM_PATH to use an existing executable.
+The Node suite covers invitation expiry and reuse, permission changes, sign-out, invalid credentials, origin checks, replay boundaries, concurrent span counts, median selection, repeated calls, shuffled trees, cycles, overlapping spans, invalid graphs, oversized payloads, duplicate startup seeds, missing records, version conflicts and saved findings. The Playwright tests run at 1360 and 390 pixels. A separate two-session test checks viewer restrictions and revocation at 360 pixels. The browser tests exercise account activation, playback, theme persistence, comparison navigation, filtering, draft recovery after a concurrent update, saving, reload, malformed JSON, download and reimport. Set CHROMIUM_PATH to use an existing executable.
 
 Verified on Node 24 with MongoDB 6.0.20 and headless Chromium. The Compose configuration has not been run here.
 
 ## Scope and limits
 
-This local demo has no authentication and binds to loopback. Use sanitized traces. Sample data is fictional. Exports include service names, operations and error messages. The app reads the full collection on refresh and keeps notes embedded, which suits small investigations. A shared deployment would need access control, pagination, retention rules and redaction.
+The default listener binds to loopback. For HTTPS deployment set NODE_ENV=production and APP_ORIGIN to the exact HTTPS origin without a trailing slash. Production requires a matching Origin on writes and sets a Secure, host-only cookie. Keep MongoDB private and use a dedicated database user. Session and invitation tokens are stored as SHA-256 digests. Both expiry checks and MongoDB TTL indexes are used.
+
+This is a small-team assessment build. The login limiter is per process and IP, and one password hash runs at a time per process. Configure rate limiting at the edge behind a proxy. Concurrent sign-ins may need a retry. There is no self-service password recovery or admin transfer.  Use sanitized traces. Sample data is fictional. Exports include service names, operations and error messages. The app reads the full collection on refresh and keeps notes embedded, which suits small investigations. A shared deployment would need pagination, retention rules and redaction.
 
 ## Development tools
 
