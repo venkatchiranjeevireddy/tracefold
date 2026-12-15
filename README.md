@@ -6,6 +6,14 @@ A request explorer for debugging slow API calls across services. Import a reques
 
 [See the phone layout](mobile.png) · [Try the example JSON](checkout.json)
 
+## Replay a request
+
+Select **Play trace** to follow the checkout from start to finish. Drag the timeline or use the arrow keys to inspect a specific millisecond. At 128 ms, the gateway, order creation, inventory and pricing spans overlap. A span stops counting at its end time, so calls that touch at a boundary do not produce an artificial spike.
+
+The chart counts all spans in the request, even when the list is filtered. At 1×, a replay takes six seconds regardless of the original duration. The time display always shows the recorded milliseconds. Reset returns to the peak count.
+
+The theme button switches between dark and light and remembers the choice on this device. Request and panel transitions use Motion for React and respect reduced-motion preferences. Replay starts only on request.
+
 ## See where the extra 900 ms went
 
 Choose the failing checkout and open **Compare**. The payment operation went from 88 ms of self time to 988 ms. Its parent also took longer, but the parent’s own work stayed flat. Select the payment row to jump to the exact call. Filter spans by service, operation or error message.
@@ -51,6 +59,7 @@ The analyzer sorts children by start time and advances a cursor past intervals a
 | File | Responsibility |
 | --- | --- |
 | main.jsx and style.css | React explorer, search, filters, span selection, JSON import/export and investigation forms |
+| replay.js and Replay.jsx | Compute concurrent span counts and control playback, speed and seeking |
 | comparison.js and Changes.jsx | Match successful requests, rank changes by absolute self-time difference and navigate back to the waterfall |
 | trace.js | Shared schema validation, parent checks and exclusive time calculation |
 | server.js | Express routes, MongoDB startup, conflict handling and static delivery of the Vite build |
@@ -76,7 +85,7 @@ npx playwright install chromium
 npm run test:ui
 ~~~
 
-Ten Node tests cover median selection, repeated calls, shuffled trees, cycles, overlapping spans, invalid graphs, oversized payloads, duplicate startup seeds, missing records, version conflicts and saved findings. The Playwright tests run at 1360 and 390 pixels. They exercise comparison navigation, filtering, draft recovery after a concurrent update, saving, reload, malformed JSON, download and reimport. Set CHROMIUM_PATH to use an existing executable.
+Twelve Node tests cover replay boundaries, concurrent span counts, median selection, repeated calls, shuffled trees, cycles, overlapping spans, invalid graphs, oversized payloads, duplicate startup seeds, missing records, version conflicts and saved findings. The Playwright tests run at 1360 and 390 pixels. They exercise playback, theme persistence, comparison navigation, filtering, draft recovery after a concurrent update, saving, reload, malformed JSON, download and reimport. Set CHROMIUM_PATH to use an existing executable.
 
 Verified on Node 24 with MongoDB 6.0.20 and headless Chromium. The Compose configuration has not been run here.
 
