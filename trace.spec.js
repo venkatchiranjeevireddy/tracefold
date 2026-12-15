@@ -18,9 +18,29 @@ for (const width of [1360, 390]) {
         server = createApp(await initialize(db)).listen(0, "127.0.0.1");
         await new Promise((r) => server.once("listening", r));
         await page.setViewportSize({ width, height: 860 });
+        if (width === 390) await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto("http://127.0.0.1:" + server.address().port);
         const click = (name) => page.getByRole("button", { name }).click();
         await expect(page.getByText("Self 988 ms")).toBeVisible();
+        const scrub = page.getByRole("slider", { name: "Trace position" });
+        await expect(page.getByText("Peak 4")).toBeVisible();
+        await scrub.press("End");
+        await expect(page.locator(".span[data-playing=true]")).toHaveCount(0);
+        await scrub.press("Home");
+        await expect(page.locator(".span[data-playing=true]")).toHaveCount(1);
+        await scrub.press("PageUp");
+        await expect(page.locator(".span[data-playing=true]")).toHaveCount(4);
+        await page.getByLabel("Replay speed").selectOption("0.5");
+        await click("Play trace");
+        await click("Pause replay");
+        await click("Reset replay");
+        await expect(page.getByText("Peak 4")).toBeVisible();
+        await click("Use light theme");
+        await page.reload();
+        await expect(
+          page.getByRole("button", { name: "Use dark theme" }),
+        ).toBeVisible();
+        await click("Use dark theme");
         await click("Compare");
         await expect(page.locator("button.change").first()).toContainText(
           "payments",
@@ -32,6 +52,10 @@ for (const width of [1360, 390]) {
           await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(width);
         await page.locator("button.change").first().click();
+        await page.getByLabel("Filter spans").fill("Verify session");
+        await expect(page.locator(".details strong").first()).toHaveText(
+          "auth / Verify session",
+        );
         await page.getByLabel("Filter spans").fill("timeout");
         await expect(page.locator(".span")).toHaveCount(1);
         await page.getByLabel("Filter spans").fill("");

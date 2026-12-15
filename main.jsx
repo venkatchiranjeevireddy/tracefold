@@ -1,3 +1,7 @@
+import { motion, MotionConfig, useReducedMotion } from "motion/react";
+import Replay from "./Replay.jsx";
+import { activeAt } from "./replay.js";
+import { Sun, Moon, ArrowUpRight } from "lucide-react";
 import Changes from "./Changes.jsx";
 import { compare } from "./comparison.js";
 import React, { useMemo, useState, useEffect, useRef } from "react";
@@ -21,15 +25,17 @@ import { analyze, validate } from "./trace.js";
 import { examples } from "./examples.js";
 
 const colors = [
-  "#6052df",
-  "#139c93",
-  "#367bde",
-  "#cb8421",
-  "#aa56ce",
-  "#e05a51",
-  "#269782",
-  "#738297",
+  "#6d92f7",
+  "#36b493",
+  "#9478eb",
+  "#d6a447",
+  "#48b6d4",
+  "#d887a5",
+  "#80ab61",
+  "#8999a3",
 ];
+const enter = { opacity: 1, y: 0 };
+const easing = [0.32, 0.72, 0, 1];
 const ms = (n) => n.toLocaleString("en-US") + " ms";
 function download(name, data) {
   const url = URL.createObjectURL(
@@ -247,10 +253,16 @@ function Investigation({ trace, span, done, close }) {
   );
 }
 function Waterfall({ trace, traces, save }) {
-  const { rows, errors, slowest, duration } = analyze(trace);
+  const { rows, errors, slowest, duration } = useMemo(
+    () => analyze(trace),
+    [trace],
+  );
+  const [position, seek] = useState(null);
+  const [replayKey, restart] = useState(0);
+  const reduced = useReducedMotion();
   const [selected, setSelected] = useState((errors[0] || slowest).id);
   const [modal, setModal] = useState(false);
-  const span = rows.find((s) => s.id === selected);
+
   const comparison = useMemo(() => compare(trace, traces), [trace, traces]);
   const [mode, setMode] = useState("Waterfall");
   const [focus, setFocus] = useState("");
@@ -262,7 +274,11 @@ function Waterfall({ trace, traces, save }) {
         .toLowerCase()
         .includes(focus.toLowerCase()),
   );
+  const span =
+    visibleRows.find((s) => s.id === selected) || visibleRows[0] || rows[0];
   const jump = (id) => {
+    restart((k) => k + 1);
+    seek(null);
     setFocus("");
     setSelected(id);
     setMode("Waterfall");
@@ -273,7 +289,12 @@ function Waterfall({ trace, traces, save }) {
   const lead = comparison?.rows.find((r) => r.delta > 0);
   const services = [...new Set(rows.map((s) => s.service))];
   return (
-    <section className="board">
+    <motion.section
+      className="board"
+      initial={reduced ? false : { opacity: 0, y: 7 }}
+      animate={enter}
+      transition={{ duration: 0.28, ease: easing }}
+    >
       <div className="overview">
         <div className="between">
           <div className="name">
@@ -313,7 +334,7 @@ function Waterfall({ trace, traces, save }) {
         <div className="compareHeader">
           <div>
             <small>
-              SUCCESSFUL MEDIAN · {comparison.count}{" "}
+              MEDIAN · {comparison.count}{" "}
               {comparison.count === 1 ? "REQUEST" : "REQUESTS"}
             </small>
             <div className="changeValue">
@@ -336,7 +357,7 @@ function Waterfall({ trace, traces, save }) {
             <button className="lead" onClick={() => jump(lead.ids[0])}>
               <small>LARGEST SELF-TIME INCREASE</small>
               <strong>
-                {lead.service} · +{ms(lead.delta)}
+                {lead.service} · +{ms(lead.delta)} <ArrowUpRight />
               </strong>
             </button>
           )}
@@ -347,7 +368,10 @@ function Waterfall({ trace, traces, save }) {
           <button
             key={m}
             aria-pressed={mode === m}
-            onClick={() => setMode(m)}
+            onClick={() => {
+              if (m !== mode) seek(null);
+              setMode(m);
+            }}
             disabled={m === "Compare" && !comparison}
           >
             {m}
@@ -374,6 +398,14 @@ function Waterfall({ trace, traces, save }) {
         <Changes result={comparison} jump={jump} />
       ) : (
         <>
+          <Replay
+            key={replayKey}
+            spans={trace.spans}
+            duration={duration}
+            position={position}
+            seek={seek}
+            blocked={modal}
+          />
           <div className="scroll">
             <div className="chart">
               <div className="grid axis">
@@ -392,12 +424,15 @@ function Waterfall({ trace, traces, save }) {
               )}
               {visibleRows.map((s) => {
                 const color = s.error
-                  ? "#dc4d48"
+                  ? "var(--error-bar)"
                   : colors[services.indexOf(s.service) % colors.length];
                 return (
                   <button
                     key={s.id}
-                    aria-pressed={selected === s.id}
+                    aria-pressed={span.id === s.id}
+                    data-playing={
+                      position === null ? undefined : activeAt(s, position)
+                    }
                     className="grid span"
                     onClick={() => setSelected(s.id)}
                   >
@@ -413,6 +448,12 @@ function Waterfall({ trace, traces, save }) {
                       {s.error && <TriangleAlert />}
                     </div>
                     <div className="track">
+                      {position !== null && (
+                        <i
+                          className="needle"
+                          style={{ left: (position / duration) * 100 + "%" }}
+                        />
+                      )}
                       <div
                         className="bar"
                         style={{
@@ -428,34 +469,36 @@ function Waterfall({ trace, traces, save }) {
               })}
             </div>
           </div>
-          <div className="details">
-            <div className="between">
-              <strong>
-                {span.service} / {span.operation}
-              </strong>
-              <button onClick={() => setModal(true)}>
-                <NotebookPen />
-                Findings ({trace.notes.length})
-              </button>
-            </div>
-            {span.error && (
-              <p className="warning">
-                <TriangleAlert />
-                {span.error}
+          {visibleRows.length > 0 && (
+            <div className="details">
+              <div className="between">
+                <strong>
+                  {span.service} / {span.operation}
+                </strong>
+                <button onClick={() => setModal(true)}>
+                  <NotebookPen />
+                  Findings ({trace.notes.length})
+                </button>
+              </div>
+              {span.error && (
+                <p className="warning">
+                  <TriangleAlert />
+                  {span.error}
+                </p>
+              )}
+              <div className="metrics">
+                <span>Start {ms(span.start)}</span>
+                <span>Self {ms(span.self)}</span>
+                <span>
+                  {Math.round((100 * span.duration) / duration)}% of request
+                </span>
+              </div>
+              <p>
+                Largest self time · <b>{slowest.service}</b> spent{" "}
+                {ms(slowest.self)} outside recorded child calls.
               </p>
-            )}
-            <div className="metrics">
-              <span>Start {ms(span.start)}</span>
-              <span>Self {ms(span.self)}</span>
-              <span>
-                {Math.round((100 * span.duration) / duration)}% of request
-              </span>
             </div>
-            <p>
-              Largest self time · <b>{slowest.service}</b> spent{" "}
-              {ms(slowest.self)} outside recorded child calls.
-            </p>
-          </div>
+          )}
         </>
       )}
       {modal && (
@@ -469,10 +512,18 @@ function Waterfall({ trace, traces, save }) {
           }}
         />
       )}
-    </section>
+    </motion.section>
   );
 }
 function App() {
+  const reduced = useReducedMotion();
+  const [dark, setDark] = useState(
+    () => localStorage.getItem("tracefold-theme") !== "light",
+  );
+  useEffect(() => {
+    document.body.dataset.theme = dark ? "dark" : "light";
+    localStorage.setItem("tracefold-theme", dark ? "dark" : "light");
+  }, [dark]);
   const [items, setItems] = useState([]);
   const [id, setId] = useState("");
   const [query, setQuery] = useState("");
@@ -565,6 +616,14 @@ function App() {
             <i className={error ? "offline" : ""} />
             {loading ? "Syncing" : error ? "Offline" : "Connected"}
           </aside>
+          <button
+            className="theme"
+            title="Switch theme"
+            aria-label={dark ? "Use light theme" : "Use dark theme"}
+            onClick={() => setDark(!dark)}
+          >
+            {dark ? <Sun /> : <Moon />}
+          </button>
         </nav>
       </header>
       <main>
@@ -574,10 +633,14 @@ function App() {
             <button aria-label="Refresh" disabled={loading} onClick={load}>
               <RefreshCw />
             </button>
-            <button className="primary" onClick={() => setModal(true)}>
+            <motion.button
+              whileTap={reduced ? undefined : { scale: 0.96 }}
+              className="primary"
+              onClick={() => setModal(true)}
+            >
               <ArrowUpFromLine />
               Import trace
-            </button>
+            </motion.button>
           </div>
         </div>
         {error && <p role="alert">{error}</p>}
@@ -601,6 +664,7 @@ function App() {
                 ).map((f) => (
                   <button
                     key={f}
+                    aria-pressed={filter === f}
                     className={filter === f ? "active" : ""}
                     onClick={() => setFilter(f)}
                   >
@@ -610,10 +674,18 @@ function App() {
               </div>
             </div>
             <div className="requests">
-              {visible.map((t) => {
+              {visible.map((t, index) => {
                 const failed = t.spans.some((s) => s.error);
                 return (
-                  <button
+                  <motion.button
+                    initial={reduced ? false : { opacity: 0, y: 8 }}
+                    whileInView={enter}
+                    viewport={{ once: true }}
+                    transition={{
+                      duration: 0.28,
+                      delay: Math.min(index, 5) * 0.035,
+                      ease: easing,
+                    }}
                     className="request"
                     aria-pressed={current?._id === t._id}
                     key={t._id}
@@ -635,7 +707,7 @@ function App() {
                           : new Date(t.createdAt).toLocaleTimeString()}
                       </small>
                     </div>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -674,4 +746,8 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(
+  <MotionConfig reducedMotion="user">
+    <App />
+  </MotionConfig>,
+);
