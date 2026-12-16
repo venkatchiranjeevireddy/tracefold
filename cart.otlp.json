@@ -1,0 +1,85 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "storefront"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "spans": [
+            {
+              "traceId": "8acb97dfbb6e2445f44e98b1c09a4e58",
+              "spanId": "0000000000000001",
+              "name": "GET /cart",
+              "startTimeUnixNano": "1780000000000000000",
+              "endTimeUnixNano": "1780000000280000000"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "cart"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "spans": [
+            {
+              "traceId": "8acb97dfbb6e2445f44e98b1c09a4e58",
+              "spanId": "0000000000000002",
+              "name": "Load basket",
+              "startTimeUnixNano": "1780000000015300000",
+              "endTimeUnixNano": "1780000000269500000",
+              "parentSpanId": "0000000000000001",
+              "status": {
+                "code": 2,
+                "message": "Cart unavailable"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "redis"
+            }
+          }
+        ]
+      },
+      "scopeSpans": [
+        {
+          "spans": [
+            {
+              "traceId": "8acb97dfbb6e2445f44e98b1c09a4e58",
+              "spanId": "0000000000000003",
+              "name": "Read session",
+              "startTimeUnixNano": "1780000000017000000",
+              "endTimeUnixNano": "1780000000017111000",
+              "parentSpanId": "0000000000000002"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

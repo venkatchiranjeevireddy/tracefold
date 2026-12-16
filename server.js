@@ -3,7 +3,7 @@ import { access, initAccess } from "./auth.js";
 import express from "express";
 import { MongoClient, ObjectId } from "mongodb";
 import { pathToFileURL } from "node:url";
-import { validate } from "./trace.js";
+import { parseTrace } from "./otlp.js";
 import { examples } from "./examples.js";
 
 export async function initialize(db) {
@@ -57,7 +57,7 @@ export function createApp({ traces, db }) {
   );
   app.post(route, async (req, res) => {
     const trace = {
-      ...validate(req.body),
+      ...parseTrace(req.body),
       createdAt: new Date(),
       version: 0,
       state: "Unreviewed",

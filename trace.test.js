@@ -1,3 +1,5 @@
+import cart from "./cart.otlp.json" with { type: "json" };
+import { parseTrace } from "./otlp.js";
 import { issueInvite } from "./auth.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -144,6 +146,10 @@ test("MongoDB persists findings and protects competing writes", async (t) => {
   );
   assert.equal((await post({ spans: [] })).status, 400);
   assert.equal((await post({ name: "x".repeat(140000) })).status, 413);
+  const imported = await post(cart);
+  assert.equal(imported.status, 201);
+  assert.equal((await imported.json()).spans[1].error, "Cart unavailable");
+  assert.equal((await post({ resourceSpans: [] })).status, 400);
   const saved = await post({
     ...examples[0],
     notes: ["invalid"],
@@ -174,9 +180,10 @@ test("MongoDB persists findings and protects competing writes", async (t) => {
     (await post({ ...note, version: 1, state: "Resolved" }, path)).status,
     200,
   );
-  const [latest] = await (
+  const history = await (
     await fetch(url, { headers: { cookie: admin } })
   ).json();
+  const latest = history.find((t) => t._id === trace._id);
   assert.equal(latest.notes.length, 2);
   assert.equal(latest.state, "Resolved");
 });
@@ -199,4 +206,35 @@ test("rejects a disconnected cycle even if all timings fit", () => {
   assert.throws(() => validate(trace), /Circular/);
   trace.spans[1].parent = null;
   assert.throws(() => validate(trace), /one root/);
+});
+test("OTLP import keeps short calls and strips unrelated metadata", () => {
+  const input = structuredClone(cart);
+  input.resourceSpans.reverse();
+  input.resourceSpans[0].scopeSpans[0].spans[0].attributes = [
+    { key: "secret" },
+  ];
+  const result = parseTrace(input);
+  assert.equal(result.name, "GET /cart");
+  assert.deepEqual(
+    result.spans.map((s) => [s.start, s.duration]),
+    [
+      [0, 280],
+      [15, 255],
+      [17, 1],
+    ],
+  );
+  assert.ok(!JSON.stringify(result).includes("secret"));
+});
+test("OTLP rejects mixed traces, missing parents and malformed times", () => {
+  for (const patch of [
+    { traceId: "a".repeat(32) },
+    { parentSpanId: "b".repeat(16) },
+    { startTimeUnixNano: 123 },
+    { endTimeUnixNano: "1780000000269500001" },
+    { spanId: "0".repeat(16) },
+  ]) {
+    const input = structuredClone(cart);
+    Object.assign(input.resourceSpans[2].scopeSpans[0].spans[0], patch);
+    assert.throws(() => parseTrace(input), { status: 400 });
+  }
 });
