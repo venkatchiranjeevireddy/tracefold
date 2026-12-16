@@ -94,7 +94,7 @@ function Plate() {
         ))}
       </svg>
       <div className="caption">
-        TF / 01 <span>Distributed tracing</span>
+        Tracefold <span>Distributed tracing</span>
       </div>
     </div>
   );
@@ -130,7 +130,7 @@ function Login({ enter }) {
           <p>
             {activate
               ? "Use the one-time code from your administrator."
-              : "Inspect requests and share findings with your team."}
+              : "Find the call slowing down a request and share your findings."}
           </p>
           {activate && (
             <label>
@@ -176,6 +176,11 @@ function Login({ enter }) {
             {busy ? "Checking…" : activate ? "Create account" : "Sign in"}
             <ArrowRight />
           </button>
+          {!activate && (
+            <a className="trial" href="?demo">
+              Explore sample traces <ArrowRight />
+            </a>
+          )}
           <button
             type="button"
             className="switch"

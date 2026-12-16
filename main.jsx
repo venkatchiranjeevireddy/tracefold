@@ -1,3 +1,13 @@
+import CallMap from "./CallMap.jsx";
+import { orderRequests } from "./topology.js";
+import {
+  Waypoints,
+  ChartNoAxesGantt,
+  ChartColumn,
+  ArrowRight,
+  RotateCcw,
+} from "lucide-react";
+import cart from "./cart.otlp.json";
 import Access from "./Access.jsx";
 import { motion, MotionConfig, useReducedMotion } from "motion/react";
 import Replay from "./Replay.jsx";
@@ -22,7 +32,8 @@ import {
 import "@fontsource-variable/inter/wght.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
 import "./style.css";
-import { analyze, validate } from "./trace.js";
+import { parseTrace } from "./otlp.js";
+import { analyze } from "./trace.js";
 import { examples } from "./examples.js";
 
 const colors = [
@@ -89,7 +100,7 @@ function Modal({ title, close, children }) {
     </dialog>
   );
 }
-function Import({ close, done }) {
+function Import({ close, done, demo }) {
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -99,8 +110,19 @@ function Import({ close, done }) {
     try {
       if (new Blob([value]).size > 131072)
         throw Error("Choose a JSON file under 128 KB.");
-      const data = validate(JSON.parse(value));
-      done(await api("", data));
+      const data = parseTrace(JSON.parse(value));
+      done(
+        demo
+          ? {
+              ...data,
+              createdAt: new Date(),
+              _id: crypto.randomUUID(),
+              notes: [],
+              version: 0,
+              state: "Unreviewed",
+            }
+          : await api("", data),
+      );
     } catch (err) {
       setError(
         err instanceof SyntaxError
@@ -119,8 +141,8 @@ function Import({ close, done }) {
       }}
     >
       <p>
-        Use a single request with relative times in milliseconds. Remove
-        personal data and secrets first.
+        Choose one Tracefold or OpenTelemetry (OTLP) JSON trace. Remove personal
+        data and secrets first.
       </p>
       <form onSubmit={upload}>
         <input
@@ -158,6 +180,15 @@ function Import({ close, done }) {
           >
             Load example
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setValue(JSON.stringify(cart, null, 2));
+              setError("");
+            }}
+          >
+            OTLP sample
+          </button>
           <button disabled={busy} className="primary">
             Import
           </button>
@@ -166,7 +197,7 @@ function Import({ close, done }) {
     </Modal>
   );
 }
-function Investigation({ viewer, trace, span, done, close }) {
+function Investigation({ demo, viewer, trace, span, done, close }) {
   const [latest, setLatest] = useState(trace);
   const [review, setReview] = useState(false);
   const [error, setError] = useState("");
@@ -175,6 +206,23 @@ function Investigation({ viewer, trace, span, done, close }) {
     e.preventDefault();
     setBusy(true);
     const fields = Object.fromEntries(new FormData(e.currentTarget));
+    if (fields.text.trim().length < 4) {
+      setError("Write a finding of at least four characters.");
+      setBusy(false);
+      return;
+    }
+    if (demo) {
+      done({
+        ...trace,
+        state: fields.state,
+        version: trace.version + 1,
+        notes: [
+          ...trace.notes,
+          { ...fields, spanId: span.id, author: "Demo", at: new Date() },
+        ],
+      });
+      return;
+    }
     try {
       done(
         await api("/" + trace._id + "/notes", {
@@ -261,7 +309,7 @@ function Investigation({ viewer, trace, span, done, close }) {
     </Modal>
   );
 }
-function Waterfall({ viewer, trace, traces, save }) {
+function Waterfall({ demo, viewer, trace, traces, save }) {
   const { rows, errors, slowest, duration } = useMemo(
     () => analyze(trace),
     [trace],
@@ -273,7 +321,8 @@ function Waterfall({ viewer, trace, traces, save }) {
   const [modal, setModal] = useState(false);
 
   const comparison = useMemo(() => compare(trace, traces), [trace, traces]);
-  const [mode, setMode] = useState("Waterfall");
+  const [tour, guide] = useState(-1);
+  const [mode, setMode] = useState(demo ? "Call map" : "Waterfall");
   const [focus, setFocus] = useState("");
   const visibleRows = rows.filter(
     (s) =>
@@ -286,6 +335,7 @@ function Waterfall({ viewer, trace, traces, save }) {
   const span =
     visibleRows.find((s) => s.id === selected) || visibleRows[0] || rows[0];
   const jump = (id) => {
+    guide(-1);
     restart((k) => k + 1);
     seek(null);
     setFocus("");
@@ -312,22 +362,38 @@ function Waterfall({ viewer, trace, traces, save }) {
               {errors.length ? "Error" : "OK"}
             </span>
           </div>
-          <button
-            aria-label="Export trace"
-            title="Export trace JSON"
-            onClick={() =>
-              download(
-                "trace-" + trace._id + ".json",
-                JSON.stringify(
-                  { name: trace.name, spans: trace.spans },
-                  null,
-                  2,
-                ),
-              )
-            }
-          >
-            <Download />
-          </button>
+          <div className="actions">
+            {demo && trace._id === "1" && tour < 0 && (
+              <button
+                className="tourStart"
+                onClick={() => {
+                  guide(0);
+                  setSelected("5");
+                  seek(null);
+                  setMode("Call map");
+                  setFocus("");
+                }}
+              >
+                Walkthrough
+              </button>
+            )}
+            <button
+              aria-label="Export trace"
+              title="Export trace JSON"
+              onClick={() =>
+                download(
+                  "trace-" + trace._id + ".json",
+                  JSON.stringify(
+                    { name: trace.name, spans: trace.spans },
+                    null,
+                    2,
+                  ),
+                )
+              }
+            >
+              <Download />
+            </button>
+          </div>
         </div>
         <div className="metrics">
           <span>
@@ -339,7 +405,48 @@ function Waterfall({ viewer, trace, traces, save }) {
           <span>{trace.state}</span>
         </div>
       </div>
-      {comparison && (
+      {demo && trace._id === "1" && tour >= 0 && (
+        <div className="walk" aria-live="polite">
+          <div>
+            <small>CHECKOUT · {tour + 1} / 3</small>
+            <button aria-label="End walkthrough" onClick={() => guide(-1)}>
+              <X />
+            </button>
+          </div>
+          <div>
+            <p>
+              {
+                [
+                  "The checkout took 1,280 ms. Follow the highlighted path from the gateway to payments.",
+                  "Payments spent 988 ms outside its child calls. A successful checkout spent 88 ms on the same work.",
+                  "The payment span reports a timeout. Record what you observed so the next responder knows where to start.",
+                ][tour]
+              }
+            </p>
+            <button
+              onClick={() => {
+                setSelected("5");
+                setFocus("");
+                seek(null);
+                if (tour === 0) {
+                  guide(1);
+                  setMode("Compare");
+                } else if (tour === 1) {
+                  guide(2);
+                  setMode("Waterfall");
+                } else {
+                  guide(-1);
+                  setModal(true);
+                }
+              }}
+            >
+              {["Check difference", "Inspect timing", "Write a finding"][tour]}
+              <ArrowRight />
+            </button>
+          </div>
+        </div>
+      )}
+      {comparison && tour < 0 && (
         <div className="compareHeader">
           <div>
             <small>
@@ -373,16 +480,28 @@ function Waterfall({ viewer, trace, traces, save }) {
         </div>
       )}
       <div className="modes">
-        {["Waterfall", "Compare"].map((m) => (
+        {["Waterfall", "Call map", "Compare"].map((m) => (
           <button
             key={m}
             aria-pressed={mode === m}
             onClick={() => {
-              if (m !== mode) seek(null);
+              guide(-1);
+              if (m !== mode) {
+                seek(null);
+                setSelected(span.id);
+                setFocus("");
+              }
               setMode(m);
             }}
             disabled={m === "Compare" && !comparison}
           >
+            {m === "Call map" ? (
+              <Waypoints />
+            ) : m === "Waterfall" ? (
+              <ChartNoAxesGantt />
+            ) : (
+              <ChartColumn />
+            )}
             {m}
           </button>
         ))}
@@ -396,7 +515,7 @@ function Waterfall({ viewer, trace, traces, save }) {
           />
         )}
       </div>
-      {!comparison && (
+      {!comparison && mode === "Waterfall" && (
         <p className="noRef">
           Comparison needs another successful{" "}
           {trace.sample ? "sample" : "import"} with the same request name and
@@ -407,77 +526,85 @@ function Waterfall({ viewer, trace, traces, save }) {
         <Changes result={comparison} jump={jump} />
       ) : (
         <>
-          <Replay
-            key={replayKey}
-            spans={trace.spans}
-            duration={duration}
-            position={position}
-            seek={seek}
-            blocked={modal}
-          />
-          <div className="scroll">
-            <div className="chart">
-              <div className="grid axis">
-                <span>SERVICE / OPERATION</span>
-                <div className="scale">
-                  {[0, 1, 2, 3, 4].map((i) => (
-                    <small key={i}>{Math.round((duration * i) / 4)}</small>
-                  ))}
+          {mode === "Call map" ? (
+            <CallMap rows={rows} span={span} select={setSelected} jump={jump} />
+          ) : (
+            <>
+              <Replay
+                key={replayKey}
+                spans={trace.spans}
+                duration={duration}
+                position={position}
+                seek={seek}
+                blocked={modal}
+              />
+              <div className="scroll">
+                <div className="chart">
+                  <div className="grid axis">
+                    <span>SERVICE / OPERATION</span>
+                    <div className="scale">
+                      {[0, 1, 2, 3, 4].map((i) => (
+                        <small key={i}>{Math.round((duration * i) / 4)}</small>
+                      ))}
+                    </div>
+                    <span>TIME (MS)</span>
+                  </div>
+                  {!visibleRows.length && (
+                    <p className="noRef">
+                      No matching spans. Clear the filter to see all operations.
+                    </p>
+                  )}
+                  {visibleRows.map((s) => {
+                    const color = s.error
+                      ? "var(--error-bar)"
+                      : colors[services.indexOf(s.service) % colors.length];
+                    return (
+                      <button
+                        key={s.id}
+                        aria-pressed={span.id === s.id}
+                        data-playing={
+                          position === null ? undefined : activeAt(s, position)
+                        }
+                        className="grid span"
+                        onClick={() => setSelected(s.id)}
+                      >
+                        <div
+                          className="op"
+                          style={{ paddingLeft: Math.min(s.depth, 4) * 10 }}
+                        >
+                          <i style={{ background: color }} />
+                          <span>
+                            <strong>{s.service}</strong>
+                            <small>{s.operation}</small>
+                          </span>
+                          {s.error && <TriangleAlert />}
+                        </div>
+                        <div className="track">
+                          {position !== null && (
+                            <i
+                              className="needle"
+                              style={{
+                                left: (position / duration) * 100 + "%",
+                              }}
+                            />
+                          )}
+                          <div
+                            className="bar"
+                            style={{
+                              background: color,
+                              left: (s.start / duration) * 100 + "%",
+                              width: (s.duration / duration) * 100 + "%",
+                            }}
+                          />
+                        </div>
+                        <small>{s.duration.toLocaleString("en-US")}</small>
+                      </button>
+                    );
+                  })}
                 </div>
-                <span>TIME (MS)</span>
               </div>
-              {!visibleRows.length && (
-                <p className="noRef">
-                  No matching spans. Clear the filter to see all operations.
-                </p>
-              )}
-              {visibleRows.map((s) => {
-                const color = s.error
-                  ? "var(--error-bar)"
-                  : colors[services.indexOf(s.service) % colors.length];
-                return (
-                  <button
-                    key={s.id}
-                    aria-pressed={span.id === s.id}
-                    data-playing={
-                      position === null ? undefined : activeAt(s, position)
-                    }
-                    className="grid span"
-                    onClick={() => setSelected(s.id)}
-                  >
-                    <div
-                      className="op"
-                      style={{ paddingLeft: Math.min(s.depth, 4) * 10 }}
-                    >
-                      <i style={{ background: color }} />
-                      <span>
-                        <strong>{s.service}</strong>
-                        <small>{s.operation}</small>
-                      </span>
-                      {s.error && <TriangleAlert />}
-                    </div>
-                    <div className="track">
-                      {position !== null && (
-                        <i
-                          className="needle"
-                          style={{ left: (position / duration) * 100 + "%" }}
-                        />
-                      )}
-                      <div
-                        className="bar"
-                        style={{
-                          background: color,
-                          left: (s.start / duration) * 100 + "%",
-                          width: (s.duration / duration) * 100 + "%",
-                        }}
-                      />
-                    </div>
-                    <small>{s.duration.toLocaleString("en-US")}</small>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+            </>
+          )}
           {visibleRows.length > 0 && (
             <div className="details">
               <div className="between">
@@ -512,6 +639,7 @@ function Waterfall({ viewer, trace, traces, save }) {
       )}
       {modal && (
         <Investigation
+          demo={demo}
           viewer={viewer}
           trace={trace}
           span={span}
@@ -525,7 +653,7 @@ function Waterfall({ viewer, trace, traces, save }) {
     </motion.section>
   );
 }
-function App({ viewer, account }) {
+function App({ viewer, account, demo = false }) {
   const reduced = useReducedMotion();
   const [dark, setDark] = useState(
     () => localStorage.getItem("tracefold-theme") === "dark",
@@ -534,12 +662,40 @@ function App({ viewer, account }) {
     document.body.dataset.theme = dark ? "dark" : "light";
     localStorage.setItem("tracefold-theme", dark ? "dark" : "light");
   }, [dark]);
-  const [items, setItems] = useState([]);
+  const [items, setItems] = useState(() =>
+    demo
+      ? examples.map((t, i) => ({
+          ...t,
+          _id: String(i + 1),
+          sample: true,
+          notes: [],
+          version: 0,
+          state: "Unreviewed",
+        }))
+      : [],
+  );
+  const [order, sort] = useState("Newest");
+  const search = useRef();
+  useEffect(() => {
+    function key(e) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "k" &&
+        !document.querySelector("dialog[open]")
+      ) {
+        e.preventDefault();
+        search.current.focus();
+        search.current.select();
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
   const [id, setId] = useState("");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
   const [cases, setCases] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!demo);
   const [error, setError] = useState("");
   const [modal, setModal] = useState(false);
   const request = useRef(0);
@@ -560,12 +716,13 @@ function App({ viewer, account }) {
     }
   }
   useEffect(() => {
-    load();
-  }, []);
+    if (!demo) load();
+  }, [demo]);
   function reset(view = false) {
     setQuery("");
     setFilter("All");
     setCases(view);
+    sort("Newest");
     setId("");
   }
   function save(t) {
@@ -583,24 +740,28 @@ function App({ viewer, account }) {
     setId(t._id);
     if (!t.notes.length) setCases(false);
   }
-  const visible = items.filter(
-    (t) =>
-      (!cases || t.notes.length) &&
-      [
-        t.name,
-        ...t.spans.flatMap((s) => [s.service, s.operation, s.error]),
-        ...t.notes.map((n) => n.text),
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()) &&
-      (filter === "All" ||
-        (filter === "Errors"
-          ? t.spans.some((s) => s.error)
-          : filter === "Slow"
-            ? t.spans[0].duration >= 500
-            : t.state === filter)),
+  const visible = orderRequests(
+    items.filter(
+      (t) =>
+        (!cases || t.notes.length) &&
+        [
+          t.name,
+          ...t.spans.flatMap((s) => [s.service, s.operation, s.error]),
+          ...t.notes.map((n) => n.text),
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()) &&
+        (filter === "All" ||
+          (filter === "Errors"
+            ? t.spans.some((s) => s.error)
+            : filter === "Slow"
+              ? t.spans[0].duration >= 500
+              : t.state === filter)),
+    ),
+    order,
   );
+  const maxTime = visible.reduce((m, t) => Math.max(m, t.spans[0].duration), 1);
   const current = visible.find((t) => t._id === id) || visible[0];
   return (
     <>
@@ -624,7 +785,13 @@ function App({ viewer, account }) {
           </button>
           <aside>
             <i className={error ? "offline" : ""} />
-            {loading ? "Syncing" : error ? "Offline" : "Connected"}
+            {demo
+              ? "Sample workspace"
+              : loading
+                ? "Syncing"
+                : error
+                  ? "Offline"
+                  : "Connected"}
           </aside>
           <button
             className="theme"
@@ -634,16 +801,38 @@ function App({ viewer, account }) {
           >
             {dark ? <Sun /> : <Moon />}
           </button>
-          {account}
+          {demo ? (
+            location.protocol === "file:" ? (
+              <small>Demo</small>
+            ) : (
+              <a className="back" href="./">
+                Sign in <ArrowRight />
+              </a>
+            )
+          ) : (
+            account
+          )}
         </nav>
       </header>
       <main>
+        {demo && (
+          <div className="demoBar">
+            <span>
+              <strong>Demo</strong> Changes stay in this tab until reload.
+            </span>
+            <button onClick={() => location.reload()}>
+              <RotateCcw /> Reset
+            </button>
+          </div>
+        )}
         <div className="between heading">
           <h1>{cases ? "Investigations" : "Request explorer"}</h1>
           <div className="actions">
-            <button aria-label="Refresh" disabled={loading} onClick={load}>
-              <RefreshCw />
-            </button>
+            {!demo && (
+              <button aria-label="Refresh" disabled={loading} onClick={load}>
+                <RefreshCw />
+              </button>
+            )}
             {viewer ? (
               <small>Read only</small>
             ) : (
@@ -666,11 +855,13 @@ function App({ viewer, account }) {
                 <Search />
                 <input
                   type="search"
+                  ref={search}
                   aria-label="Search traces"
-                  placeholder="Search requests or services"
+                  placeholder="Find requests or services"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
+                {!query && <kbd>Ctrl K</kbd>}
               </label>
               <div className="filters">
                 {(cases
@@ -687,6 +878,23 @@ function App({ viewer, account }) {
                   </button>
                 ))}
               </div>
+            </div>
+            <div className="sortRow">
+              <span>
+                {visible.length} {visible.length === 1 ? "request" : "requests"}
+              </span>
+              <select
+                aria-label="Order requests"
+                value={order}
+                onChange={(e) => {
+                  sort(e.target.value);
+                  setId("");
+                }}
+              >
+                {["Newest", "Slowest", "Most calls"].map((label) => (
+                  <option key={label}>{label}</option>
+                ))}
+              </select>
             </div>
             <div className="requests">
               {visible.map((t, index) => {
@@ -722,6 +930,16 @@ function App({ viewer, account }) {
                           : new Date(t.createdAt).toLocaleTimeString()}
                       </small>
                     </div>
+                    <div className="durationStrip" aria-hidden="true">
+                      <div
+                        style={{
+                          width: (100 * t.spans[0].duration) / maxTime + "%",
+                          background: failed
+                            ? "var(--error-bar)"
+                            : "var(--success)",
+                        }}
+                      />
+                    </div>
                   </motion.button>
                 );
               })}
@@ -732,6 +950,7 @@ function App({ viewer, account }) {
           </section>
           {current ? (
             <Waterfall
+              demo={demo}
               viewer={viewer}
               key={current._id}
               trace={current}
@@ -758,12 +977,19 @@ function App({ viewer, account }) {
           )}
         </div>
       </main>
-      {modal && <Import close={() => setModal(false)} done={save} />}
+      {modal && (
+        <Import demo={demo} close={() => setModal(false)} done={save} />
+      )}
     </>
   );
 }
 createRoot(document.getElementById("root")).render(
   <MotionConfig reducedMotion="user">
-    <Access App={App} />
+    {new URLSearchParams(location.search).has("demo") ||
+    location.protocol === "file:" ? (
+      <App demo />
+    ) : (
+      <Access App={App} />
+    )}
   </MotionConfig>,
 );

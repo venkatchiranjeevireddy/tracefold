@@ -190,3 +190,57 @@ test("a viewer can inspect traces until an admin disables the account", async ({
     await client.close();
   }
 });
+
+test("a guest can investigate and import sample data without any API requests", async ({
+  page,
+}) => {
+  const { default: express } = await import("express");
+  const server = express().use(express.static("dist")).listen(0, "127.0.0.1");
+  try {
+    await new Promise((resolve) => server.once("listening", resolve));
+    const api = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.startsWith("/api/"))
+        api.push(request.url());
+    });
+    const click = (name) => page.getByRole("button", { name }).click();
+    await page.goto("http://127.0.0.1:" + server.address().port + "/?demo");
+    await expect(page.locator(".callNode")).toHaveCount(8);
+    await click(/vault/);
+    await expect(page.locator(".details strong").first()).toHaveText(
+      "vault / Read token",
+    );
+    await click("View timing");
+    await expect(page.locator(".span[aria-pressed=true]")).toContainText(
+      "Read token",
+    );
+    await page.setViewportSize({ width: 360, height: 800 });
+    await click("Walkthrough");
+    await click("Check difference");
+    await expect(page.locator("button.change").first()).toContainText("+900");
+    await click("Inspect timing");
+    await click("Write a finding");
+    await page.getByLabel(/Finding for payments/).fill("Review timeout");
+    await click("Save finding");
+    await click("Investigations");
+    await expect(page.locator(".request")).toHaveCount(1);
+    await click("Explorer");
+    await page.getByLabel("Order requests").selectOption("Slowest");
+    await expect(page.locator(".request").nth(1)).toContainText("/login");
+    await page.keyboard.press("Control+k");
+    await expect(page.getByLabel("Search traces")).toBeFocused();
+    await click("Import trace");
+    await click("OTLP sample");
+    await click(/^Import$/);
+    await expect(page.locator(".callNode")).toHaveCount(3);
+    await expect(page.locator(".details")).toContainText("Cart unavailable");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(360);
+    await page.reload();
+    await expect(page.locator(".request")).toHaveCount(6);
+    expect(api).toEqual([]);
+  } finally {
+    server.close();
+  }
+});
