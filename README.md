@@ -1,10 +1,26 @@
 # Tracefold
 
-A request explorer for debugging slow API calls across services. Import a request, inspect its timing waterfall, and attach a finding to the exact operation you investigated. The six built-in examples run locally without a cloud account.
+A checkout took 1,280 ms. A successful request to the same endpoint took 380 ms. Which call accounts for the extra 900 ms?
 
-![Checkout trace with a payment timeout selected](explorer.png)
+Tracefold helps a team answer that question. Follow a request across services, compare it with successful calls and leave a finding on the operation that needs attention. The React client and Express API run on Node.js with MongoDB for team data.
 
-[Sign-in screen](login.png) · [See the phone layout](mobile.png) · [Try the example JSON](checkout.json)
+![Checkout call map with the path to the payments timeout highlighted](map.png)
+
+[Waterfall](explorer.png) · [Phone layout](mobile.png) · [Sign-in](login.png) · [Tracefold JSON](checkout.json) · [OpenTelemetry JSON](cart.otlp.json)
+
+## Try the checkout walkthrough
+
+With Node.js 22.12 or newer, run these commands from the repository root.
+
+~~~sh
+npm ci
+npm run build
+node demo.js
+~~~
+
+Open **dist/Tracefold-Demo.html** directly in a browser. Choose **Walkthrough** on the failing checkout. The demo works offline with six fictional requests. Imported data and findings stay in memory until you reload. If the server is running, **Explore sample traces** on the sign-in page opens the same workspace.
+
+In **Call map**, select any service to highlight the chain of calls leading to it. Repeated calls have separate nodes. Use **View timing** to select that call in the waterfall. On narrow screens the map becomes an indented list. Press Ctrl+K or Cmd+K to search, or sort requests by duration or number of calls. The bars under the request names show duration relative to the longest visible request.
 
 ## Replay a request
 
@@ -24,7 +40,7 @@ The reference is the median duration of other error-free traces with the same re
 
 Each row matches a sequence of service and operation names from the root. Repeated calls on a path are summed within each trace before the median is calculated. The reference count shows how often that path was present. **New** and **Absent** distinguish missing paths from measured zeroes. Parallel calls can overlap, so the changes do not necessarily add up to the request duration. A single reference is useful for a demo but cannot establish a trend.
 
-## Run locally
+## Run the authenticated workspace
 
 Use Node.js 22.12 or later, npm and MongoDB. The included Compose file starts MongoDB 7 on loopback. Skip the Docker command if you already have a local MongoDB server.
 
@@ -56,7 +72,7 @@ Open the initials in the top bar to sign out or manage the team. One database re
 
 To invite a teammate, select a role and use **Create invite**. Share the single-use code privately. Select **Reload** in the drawer once they join. Disabling a member revokes their sessions. Reload the explorer after a role change to refresh controls immediately. The server checks current access on each protected request.
 
-## A one-minute investigation
+## Save a team investigation
 
 1. Open **POST /checkout** with the error flag. It took 1,280 ms. The successful sample for the same route took 380 ms.
 2. Select **payments → Authorize card**. The call lasted 1,020 ms. Its token lookup used 32 ms, leaving 988 ms outside recorded child calls. The timeout is a lead to investigate. Missing instrumentation or waiting on another system can also account for that time.
@@ -67,7 +83,7 @@ To invite a teammate, select a role and use **Create invite**. Share the single-
 
 Two calls can run at once. Suppose a 100 ms parent has children covering 10–60 ms and 35–85 ms. Together they cover 75 ms. The parent has 25 ms of self time. Simply subtracting both durations would give zero.
 
-The analyzer sorts children by start time and advances a cursor past intervals already counted. Each group of siblings is sorted once. Worst-case time is O(n log n) and auxiliary space is O(n). The longest self time is a useful starting point, not a proven root cause. 
+The analyzer sorts children by start time and advances a cursor past intervals already counted. Each group of siblings is sorted once. Worst-case time is O(n log n) and auxiliary space is O(n). Use self time to decide where to investigate next. It does not establish the root cause.
 
 ## Data flow
 
@@ -78,6 +94,8 @@ The analyzer sorts children by start time and advances a cursor past intervals a
 | main.jsx and style.css | React explorer, search, filters, span selection, JSON import/export and investigation forms |
 | replay.js and Replay.jsx | Compute concurrent span counts and control playback, speed and seeking |
 | comparison.js and Changes.jsx | Match successful requests, rank changes by absolute self-time difference and navigate back to the waterfall |
+| CallMap.jsx and topology.js | Lay out the call tree, highlight ancestors and order requests |
+| otlp.js | Parse OpenTelemetry JSON and convert timestamps to relative milliseconds |
 | trace.js | Shared schema validation, parent checks and exclusive time calculation |
 | server.js | Express routes, MongoDB startup, conflict handling and static delivery of the Vite build |
 | examples.js | Six synthetic requests including parallel calls, timeouts and a successful checkout |
@@ -94,7 +112,18 @@ The browser sends JSON to Express. The server validates again and stores each tr
 | POST /api/traces | Accepts name and spans. Returns the saved document with HTTP 201 |
 | POST /api/traces/:id/notes | Accepts spanId, version, state and text. Returns the updated document |
 
-The import format uses a single root starting at zero. Give each span a unique string ID, service, operation, integer start and positive duration in milliseconds. Spans may arrive in any order. The server normalizes the tree and rejects missing parents, duplicate IDs, extra roots and cycles. Child intervals must fit inside the parent. An optional error string marks a failed operation. The body limit is 128 KB, with up to 100 spans and a one-hour time window. The format is specific to Tracefold. Raw OpenTelemetry exports need conversion.
+The import format uses a single root starting at zero. Give each span a unique string ID, service, operation, integer start and positive duration in milliseconds. Spans may arrive in any order. The server normalizes the tree and rejects missing parents, duplicate IDs, extra roots and cycles. Child intervals must fit inside the parent. An optional error string marks a failed operation. The body limit is 128 KB, with up to 100 spans and a one-hour time window.
+
+### OpenTelemetry imports
+
+Choose **Import trace → OTLP sample → Import** or use [cart.otlp.json](cart.otlp.json). The browser converts the trace locally before sending it. The authenticated API also accepts this JSON directly at POST /api/traces.
+
+- Supply one complete trace in an OTLP JSON resourceSpans array, with scopeSpans and a service.name resource attribute per resource.
+- Use hexadecimal trace and span IDs, nanosecond timestamps as decimal strings and numeric status codes. Code 2 marks an error.
+- The importer checks parent boundaries before rounding starts down and ends up to whole milliseconds. Sub-millisecond calls remain visible. Rounding can add apparent overlap.
+- Tracefold retains span IDs, relationships, service names, operation names, timings and error messages. Remove sensitive values before import. Trace attributes, events and links are discarded.
+
+This importer handles files. It does not run an OTLP collector or accept protobuf streams. Coordinate clocks before export because the tree requires nested times.
 
 ## Tests
 
@@ -106,7 +135,7 @@ npx playwright install chromium
 npm run test:ui
 ~~~
 
-The Node suite covers invitation expiry and reuse, permission changes, sign-out, invalid credentials, origin checks, replay boundaries, concurrent span counts, median selection, repeated calls, shuffled trees, cycles, overlapping spans, invalid graphs, oversized payloads, duplicate startup seeds, missing records, version conflicts and saved findings. The Playwright tests run at 1360 and 390 pixels. A separate two-session test checks viewer restrictions and revocation at 360 pixels. The browser tests exercise account activation, playback, theme persistence, comparison navigation, filtering, draft recovery after a concurrent update, saving, reload, malformed JSON, download and reimport. Set CHROMIUM_PATH to use an existing executable.
+The 17 Node tests cover OTLP timestamps and malformed input, call paths, sorting, invitation expiry and reuse, permission changes, sign-out, invalid credentials, origin checks, replay boundaries, concurrent span counts, median selection, repeated calls, shuffled trees, cycles, overlapping spans, invalid graphs, oversized payloads, duplicate startup seeds, missing records, version conflicts and saved findings. Four Playwright tests include desktop and mobile workflows at 1360, 390 and 360 pixels. The guest test checks that the demo sends zero API requests. A separate two-session test checks viewer restrictions and revocation at 360 pixels. The browser tests exercise account activation, playback, theme persistence, comparison navigation, filtering, draft recovery after a concurrent update, saving, reload, malformed JSON, download and reimport. Set CHROMIUM_PATH to use an existing executable.
 
 Verified on Node 24 with MongoDB 6.0.20 and headless Chromium. The Compose configuration has not been run here.
 
@@ -114,7 +143,7 @@ Verified on Node 24 with MongoDB 6.0.20 and headless Chromium. The Compose confi
 
 The default listener binds to loopback. For HTTPS deployment set NODE_ENV=production and APP_ORIGIN to the exact HTTPS origin without a trailing slash. Production requires a matching Origin on writes and sets a Secure, host-only cookie. Keep MongoDB private and use a dedicated database user. Session and invitation tokens are stored as SHA-256 digests. Both expiry checks and MongoDB TTL indexes are used.
 
-This is a small-team assessment build. The login limiter is per process and IP, and one password hash runs at a time per process. Configure rate limiting at the edge behind a proxy. Concurrent sign-ins may need a retry. There is no self-service password recovery or admin transfer.  Use sanitized traces. Sample data is fictional. Exports include service names, operations and error messages. The app reads the full collection on refresh and keeps notes embedded, which suits small investigations. A shared deployment would need pagination, retention rules and redaction.
+This is a small-team assessment build. The login limiter is per process and IP, and one password hash runs at a time per process. Configure rate limiting at the edge behind a proxy. Concurrent sign-ins may need a retry. There is no self-service password recovery or admin transfer. Use sanitized traces. Sample data is fictional. Exports include service names, operations and error messages. The app reads the full collection on refresh and keeps notes embedded, which suits small investigations. A shared deployment would need pagination, retention rules and redaction.
 
 ## Development tools
 
