@@ -6,6 +6,9 @@ import {
   ChartColumn,
   ArrowRight,
   RotateCcw,
+  History,
+  FilePlus2,
+  CircleCheck,
 } from "lucide-react";
 import cart from "./cart.otlp.json";
 import Access from "./Access.jsx";
@@ -198,13 +201,21 @@ function Import({ close, done, demo }) {
   );
 }
 function Investigation({ demo, viewer, trace, span, done, close }) {
-  const [latest, setLatest] = useState(trace);
+  const [snapshot, setLatest] = useState(trace);
+  const latest = trace.version > snapshot.version ? trace : snapshot;
+  const [reviewed, setReviewed] = useState(trace.version);
+
   const [review, setReview] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
+    if (latest.version > reviewed) {
+      setReview(true);
+      setBusy(false);
+      return;
+    }
     const fields = Object.fromEntries(new FormData(e.currentTarget));
     if (fields.text.trim().length < 4) {
       setError("Write a finding of at least four characters.");
@@ -246,7 +257,7 @@ function Investigation({ demo, viewer, trace, span, done, close }) {
       title="Investigation"
       close={() => {
         if (!busy) {
-          if (latest !== trace) done(latest);
+          if (latest.version > trace.version) done(latest);
           else close();
         }
       }}
@@ -263,6 +274,12 @@ function Investigation({ demo, viewer, trace, span, done, close }) {
           </small>
         </article>
       ))}
+      {!viewer && latest.version > reviewed && (
+        <p role="status" className="changed">
+          A teammate added a finding. Review the update before saving your
+          draft.
+        </p>
+      )}
       {viewer ? (
         <p>Read-only access · {latest.notes.length} findings</p>
       ) : (
@@ -294,6 +311,7 @@ function Investigation({ demo, viewer, trace, span, done, close }) {
             <button
               type="button"
               onClick={() => {
+                setReviewed(latest.version);
                 setReview(false);
                 setError("");
               }}
@@ -309,7 +327,7 @@ function Investigation({ demo, viewer, trace, span, done, close }) {
     </Modal>
   );
 }
-function Waterfall({ demo, viewer, trace, traces, save }) {
+function Waterfall({ demo, viewer, trace, traces, save, lock, target }) {
   const { rows, errors, slowest, duration } = useMemo(
     () => analyze(trace),
     [trace],
@@ -345,6 +363,20 @@ function Waterfall({ demo, viewer, trace, traces, save }) {
       document.querySelector(".span[aria-pressed=true]")?.focus(),
     );
   };
+  useEffect(() => {
+    if (modal) lock(trace._id);
+    return () => {
+      if (modal) lock("");
+    };
+  }, [modal, trace._id, lock]);
+  useEffect(() => {
+    if (target?.id === trace._id && target.spanId) {
+      setFocus("");
+      setSelected(target.spanId);
+      setMode("Waterfall");
+      setModal(true);
+    }
+  }, [target]);
   const lead = comparison?.rows.find((r) => r.delta > 0);
   const services = [...new Set(rows.map((s) => s.service))];
   return (
@@ -653,7 +685,72 @@ function Waterfall({ demo, viewer, trace, traces, save }) {
     </motion.section>
   );
 }
-function App({ viewer, account, demo = false }) {
+function RecentActivity({ items, open, close }) {
+  const changes = items
+    .flatMap((trace) => [
+      ...(!trace.sample
+        ? [
+            {
+              trace,
+              at: trace.createdAt,
+              author: trace.importedBy || "Workspace",
+              state: "Imported",
+            },
+          ]
+        : []),
+      ...trace.notes.map((note) => ({ ...note, trace })),
+    ])
+    .sort((a, b) => new Date(b.at) - new Date(a.at))
+    .slice(0, 40);
+  return (
+    <Modal title="Recent activity" close={close}>
+      <div className="events">
+        {!changes.length && (
+          <p>Import a trace or save a finding to start the team history.</p>
+        )}
+        {changes.map(({ trace, spanId, state, text, author, at }, i) => {
+          const Icon = spanId
+            ? state === "Resolved"
+              ? CircleCheck
+              : NotebookPen
+            : FilePlus2;
+          return (
+            <button
+              key={trace._id + "-" + i}
+              onClick={() => open(trace, spanId)}
+            >
+              <Icon />
+              <div>
+                <div className="between">
+                  <strong>{trace.name}</strong>
+                  <small>
+                    {new Date(at).toLocaleString(undefined, {
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </small>
+                </div>
+                <p>
+                  {text ||
+                    trace.spans.length +
+                      " spans · " +
+                      ms(trace.spans[0].duration)}
+                </p>
+                <span>
+                  {author || "Team"} · {state}
+                </span>
+              </div>
+              <ArrowRight />
+            </button>
+          );
+        })}
+      </div>
+    </Modal>
+  );
+}
+function App({ viewer, account, connection, demo = false }) {
   const reduced = useReducedMotion();
   const [dark, setDark] = useState(
     () => localStorage.getItem("tracefold-theme") === "dark",
@@ -698,14 +795,22 @@ function App({ viewer, account, demo = false }) {
   const [loading, setLoading] = useState(!demo);
   const [error, setError] = useState("");
   const [modal, setModal] = useState(false);
+  const [locked, lock] = useState("");
+  const [target, point] = useState(null);
+  const [activity, showActivity] = useState(false);
   const request = useRef(0);
-  async function load() {
+  async function load(quiet = false) {
     const seq = ++request.current;
-    setLoading(true);
+    if (quiet !== true) setLoading(true);
     try {
       const data = await api();
       if (seq === request.current) {
-        setItems(data);
+        setItems((old) => {
+          const previous = new Map(old.map((t) => [t._id, t]));
+          return data.map((t) =>
+            previous.get(t._id)?.version >= t.version ? previous.get(t._id) : t,
+          );
+        });
         setError("");
       }
     } catch {
@@ -716,23 +821,39 @@ function App({ viewer, account, demo = false }) {
     }
   }
   useEffect(() => {
-    if (!demo) load();
+    if (demo) return;
+    load();
+    let timer;
+    function sync() {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        load(true);
+      }, 120);
+    }
+    window.addEventListener("traces", sync);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("traces", sync);
+    };
   }, [demo]);
   function reset(view = false) {
     setQuery("");
     setFilter("All");
     setCases(view);
+    point(null);
     sort("Newest");
     setId("");
   }
   function save(t) {
     request.current++;
+    if (!demo) window.dispatchEvent(new Event("traces"));
     setLoading(false);
     setError("");
     setModal(false);
     setItems((old) =>
       old.some((x) => x._id === t._id)
-        ? old.map((x) => (x._id === t._id ? t : x))
+        ? old.map((x) => (x._id === t._id && x.version <= t.version ? t : x))
         : [t, ...old],
     );
     setQuery("");
@@ -762,7 +883,14 @@ function App({ viewer, account, demo = false }) {
     order,
   );
   const maxTime = visible.reduce((m, t) => Math.max(m, t.spans[0].duration), 1);
-  const current = visible.find((t) => t._id === id) || visible[0];
+  const current =
+    (locked && items.find((t) => t._id === locked)) ||
+    visible.find((t) => t._id === id) ||
+    visible[0];
+  const currentId = current?._id;
+  useEffect(() => {
+    if (currentId) setId(currentId);
+  }, [currentId]);
   return (
     <>
       <header>
@@ -783,16 +911,28 @@ function App({ viewer, account, demo = false }) {
             <NotebookPen />
             Investigations
           </button>
-          <aside>
-            <i className={error ? "offline" : ""} />
+          <aside className="sync" role="status">
+            <i
+              className={
+                error || (!demo && connection !== "Live") ? "offline" : ""
+              }
+            />
             {demo
               ? "Sample workspace"
               : loading
                 ? "Syncing"
                 : error
                   ? "Offline"
-                  : "Connected"}
+                  : connection}
           </aside>
+          <button
+            className="historyButton"
+            title="Recent activity"
+            aria-label="Recent activity"
+            onClick={() => showActivity(true)}
+          >
+            <History />
+          </button>
           <button
             className="theme"
             title="Switch theme"
@@ -912,7 +1052,10 @@ function App({ viewer, account, demo = false }) {
                     className="request"
                     aria-pressed={current?._id === t._id}
                     key={t._id}
-                    onClick={() => setId(t._id)}
+                    onClick={() => {
+                      setId(t._id);
+                      point(null);
+                    }}
                   >
                     <div className="between">
                       <strong>{t.name}</strong>
@@ -950,6 +1093,8 @@ function App({ viewer, account, demo = false }) {
           </section>
           {current ? (
             <Waterfall
+              lock={lock}
+              target={target}
               demo={demo}
               viewer={viewer}
               key={current._id}
@@ -977,6 +1122,18 @@ function App({ viewer, account, demo = false }) {
           )}
         </div>
       </main>
+      {activity && (
+        <RecentActivity
+          items={items}
+          close={() => showActivity(false)}
+          open={(trace, spanId) => {
+            reset();
+            setId(trace._id);
+            point({ id: trace._id, spanId });
+            showActivity(false);
+          }}
+        />
+      )}
       {modal && (
         <Import demo={demo} close={() => setModal(false)} done={save} />
       )}

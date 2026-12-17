@@ -176,10 +176,50 @@ test("a viewer can inspect traces until an admin disables the account", async ({
     await viewer.fill("[name=password]", password);
     await viewer.getByRole("button", { name: "Sign in" }).click();
     await expect(viewer.locator(".request")).toHaveCount(6);
-    await page.getByText("Reload", { exact: true }).click();
+    await expect(page.getByText("reviewer", { exact: true })).toBeVisible();
+    const member = page.locator(".member").filter({ hasText: "reviewer" });
+    await member.getByRole("combobox").selectOption("analyst");
+    await expect(viewer.getByText("Import trace")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await viewer.getByRole("button", { name: /Findings/ }).click();
+    await viewer.getByLabel(/Finding for/).fill("Draft about the checkout");
+    await page.getByRole("button", { name: /Findings/ }).click();
+    await page.getByLabel(/Finding for/).fill("Look at the upstream response");
+    await page.getByText("Save finding").click();
+    await expect(
+      viewer.getByText("Look at the upstream response"),
+    ).toBeVisible();
+    await expect(viewer.getByLabel(/Finding for/)).toHaveValue(
+      "Draft about the checkout",
+    );
+    await viewer.getByText("Save finding").click();
+    await viewer.getByText("I reviewed the new findings").click();
+    await viewer.getByText("Save finding").click();
+    await expect(
+      page.getByRole("button", { name: "Findings (2)" }),
+    ).toBeVisible();
+    await page.getByLabel("Recent activity").click();
+    await page.getByText("Draft about the checkout").click();
+    await expect(
+      page.getByRole("dialog", { name: "Investigation" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await viewer.getByText("Import trace").click();
+    await viewer.getByText("OTLP sample").click();
+    await viewer.getByRole("button", { name: "Import", exact: true }).click();
+    await expect(page.locator(".request")).toHaveCount(7);
+    await page.getByLabel("Account and team").click();
+    await page.getByRole("button", { name: "Security" }).click();
+    const replacement = randomUUID();
+    await page.locator("[name=current]").fill(password);
+    await page.locator("[name=password]").fill(replacement);
+    await page.locator("[name=repeat]").fill(replacement);
+    await page.getByText("Update password").click();
+    await expect(page.getByText(/Password changed/)).toBeVisible();
+    await page.getByRole("button", { name: "Team", exact: true }).click();
     await page.getByText("Disable", { exact: true }).click();
     await expect(page.getByText("Enable", { exact: true })).toBeVisible();
-    await viewer.reload();
+
     await expect(
       viewer.getByRole("heading", { name: "Sign in" }),
     ).toBeVisible();

@@ -70,7 +70,19 @@ Open the initials in the top bar to sign out or manage the team. One database re
 | Analyst | Viewer permissions plus imports and new findings |
 | Admin | Analyst permissions plus invitations, role changes and account suspension |
 
-To invite a teammate, select a role and use **Create invite**. Share the single-use code privately. Select **Reload** in the drawer once they join. Disabling a member revokes their sessions. Reload the explorer after a role change to refresh controls immediately. The server checks current access on each protected request.
+To invite a teammate, select a role and use **Create invite**. Share the single-use code privately. The member list updates when they join. Disabling a member revokes their sessions. A role change refreshes their permissions in the browser. The server checks current access on each protected request.
+
+## Follow a live investigation
+
+Open the workspace in two browser profiles. Invite an analyst from the first profile and activate the account in the second. Keep the same checkout open in both windows.
+
+1. Start writing a finding in one window. Save a different finding in the other window. The first window shows the update and retains the draft for review.
+2. Open **Recent activity** in the header. Pick a finding to open its operation, or an import to inspect its trace. The list shows the 40 most recent imports and findings.
+3. In the account drawer, open **Security** if you are an admin. Other members see their sessions directly. Revoke a session, sign out other sessions or change your password. Password changes require your current password and replace your session cookie. Device labels come from browser headers and are approximate.
+
+The browser connects to an authenticated Server-Sent Events stream. The server sends a signal after a write. Clients then request fresh data over the authenticated API. A reconnect triggers another fetch, and a one-minute refresh covers missed events. The offline demo never opens a stream.
+
+Live notifications run in one Node process. Disable response buffering for the event route on a reverse proxy. Multiple processes would need a shared notification channel for immediate updates across instances.
 
 ## Save a team investigation
 
@@ -90,6 +102,7 @@ The analyzer sorts children by start time and advances a cursor past intervals a
 | File | Responsibility |
 | --- | --- |
 | setup.js and auth.js | Bootstrap one administrator, verify passwords with scrypt and enforce session and role checks |
+| live.js | Manage event streams, recheck access and notify connected clients |
 | Access.jsx | Account activation, sign-in, team drawer and sign-out. Anime.js animates the wordmark and Shifty opens the drawer |
 | main.jsx and style.css | React explorer, search, filters, span selection, JSON import/export and investigation forms |
 | replay.js and Replay.jsx | Compute concurrent span counts and control playback, speed and seeking |
@@ -106,6 +119,9 @@ The browser sends JSON to Express. The server validates again and stores each tr
 | --- | --- |
 | POST /api/activate and /api/login | Exchange credentials (and a code for activation) for an eight-hour HTTP-only session cookie |
 | GET /api/me and POST /api/logout | Read the current identity or revoke its session |
+| GET /api/events | Stream workspace update signals |
+| GET /api/sessions and POST /api/sessions/revoke | List your sessions or revoke another session by public ID |
+| POST /api/password | Check the current password and rotate credentials |
 | GET /api/team | Admin member list |
 | POST /api/team/invite and /api/team/:id | Admin invite creation or member role and disabled status updates |
 | GET /api/traces | Returns traces and notes, newest imports first |
@@ -135,7 +151,7 @@ npx playwright install chromium
 npm run test:ui
 ~~~
 
-The 17 Node tests cover OTLP timestamps and malformed input, call paths, sorting, invitation expiry and reuse, permission changes, sign-out, invalid credentials, origin checks, replay boundaries, concurrent span counts, median selection, repeated calls, shuffled trees, cycles, overlapping spans, invalid graphs, oversized payloads, duplicate startup seeds, missing records, version conflicts and saved findings. Four Playwright tests include desktop and mobile workflows at 1360, 390 and 360 pixels. The guest test checks that the demo sends zero API requests. A separate two-session test checks viewer restrictions and revocation at 360 pixels. The browser tests exercise account activation, playback, theme persistence, comparison navigation, filtering, draft recovery after a concurrent update, saving, reload, malformed JSON, download and reimport. Set CHROMIUM_PATH to use an existing executable.
+The 18 Node tests cover session ownership, password changes, OTLP timestamps and malformed input, call paths, sorting, invitation expiry and reuse, permission changes, sign-out, invalid credentials, origin checks, replay boundaries, concurrent span counts, median selection, repeated calls, shuffled trees, cycles, overlapping spans, invalid graphs, oversized payloads, duplicate startup seeds, missing records, version conflicts and saved findings. Four Playwright tests include desktop and mobile workflows at 1360, 390 and 360 pixels. The guest test checks that the demo sends zero API requests. A separate two-session test checks live imports, concurrent edits, role changes and revocation at 360 pixels. The browser tests exercise account activation, playback, theme persistence, comparison navigation, filtering, draft recovery after a concurrent update, saving, reload, malformed JSON, download and reimport. Set CHROMIUM_PATH to use an existing executable.
 
 Verified on Node 24 with MongoDB 6.0.20 and headless Chromium. The Compose configuration has not been run here.
 
@@ -143,7 +159,7 @@ Verified on Node 24 with MongoDB 6.0.20 and headless Chromium. The Compose confi
 
 The default listener binds to loopback. For HTTPS deployment set NODE_ENV=production and APP_ORIGIN to the exact HTTPS origin without a trailing slash. Production requires a matching Origin on writes and sets a Secure, host-only cookie. Keep MongoDB private and use a dedicated database user. Session and invitation tokens are stored as SHA-256 digests. Both expiry checks and MongoDB TTL indexes are used.
 
-This is a small-team assessment build. The login limiter is per process and IP, and one password hash runs at a time per process. Configure rate limiting at the edge behind a proxy. Concurrent sign-ins may need a retry. There is no self-service password recovery or admin transfer. Use sanitized traces. Sample data is fictional. Exports include service names, operations and error messages. The app reads the full collection on refresh and keeps notes embedded, which suits small investigations. A shared deployment would need pagination, retention rules and redaction.
+This is a small-team assessment build. The login limiter is per process and IP, and one password hash runs at a time per process. Configure rate limiting at the edge behind a proxy. Up to six more password operations can queue. Further requests may need a retry. There is no self-service password recovery or admin transfer. Use sanitized traces. Sample data is fictional. Exports include service names, operations and error messages. The app reads the full collection on refresh and keeps notes embedded, which suits small investigations. A shared deployment would need pagination, retention rules and redaction.
 
 ## Development tools
 

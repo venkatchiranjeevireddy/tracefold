@@ -1,7 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
 import { animate, stagger } from "animejs";
 import { tween } from "shifty";
-import { ArrowRight, LogOut, X, Users, Eye, EyeOff } from "lucide-react";
+import {
+  ArrowRight,
+  LogOut,
+  X,
+  Users,
+  Eye,
+  EyeOff,
+  Monitor,
+  ShieldCheck,
+  KeyRound,
+} from "lucide-react";
 
 async function call(path, body) {
   const res = await fetch("/api/" + path, {
@@ -210,7 +220,130 @@ function Role({ value, change }) {
     </select>
   );
 }
+
+function Security() {
+  const [sessions, setSessions] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [notice, show] = useState("");
+  const [error, fail] = useState("");
+  const seq = useRef(0);
+  async function load() {
+    const next = ++seq.current;
+    try {
+      const rows = await call("sessions");
+      if (seq.current === next) setSessions(rows);
+    } catch (err) {
+      if (seq.current === next) fail(err.message);
+    }
+  }
+  useEffect(() => {
+    load();
+    window.addEventListener("devices", load);
+    return () => window.removeEventListener("devices", load);
+  }, []);
+  async function run(action) {
+    setBusy(true);
+    show("");
+    fail("");
+    try {
+      await action();
+      await load();
+    } catch (err) {
+      fail(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function revoke(id) {
+    run(async () => {
+      const { revoked } = await call("sessions/revoke", { id });
+      show(revoked === 1 ? "Session ended." : revoked + " sessions ended.");
+    });
+  }
+  function change(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const { current, password, repeat } = Object.fromEntries(
+      new FormData(form),
+    );
+    if (password !== repeat) {
+      fail("The new passwords do not match.");
+      return;
+    }
+    run(async () => {
+      await call("password", { current, password });
+      form.reset();
+      show("Password changed. All other devices were signed out.");
+    });
+  }
+  return (
+    <div className="security">
+      <h3>
+        <ShieldCheck /> Active sessions
+      </h3>
+      <p>End access on a device you no longer use.</p>
+      {sessions.map((s) => (
+        <div key={s.id || s.expires} className="device">
+          <Monitor />
+          <div>
+            <strong>{s.device}</strong>
+            <span>Expires {new Date(s.expires).toLocaleString()}</span>
+          </div>
+          {s.current ? (
+            <b>This device</b>
+          ) : (
+            s.id && (
+              <button disabled={busy} onClick={() => revoke(s.id)}>
+                Revoke
+              </button>
+            )
+          )}
+        </div>
+      ))}
+      {sessions.length > 1 && (
+        <button disabled={busy} onClick={() => revoke("others")}>
+          Sign out other sessions
+        </button>
+      )}
+      {notice && <p role="status">{notice}</p>}
+      {error && <p role="alert">{error}</p>}
+      <form onSubmit={change}>
+        <h3>
+          <KeyRound /> Change password
+        </h3>
+        <p>
+          Use 15–128 characters. Changing your password signs out your other
+          sessions.
+        </p>
+        {Object.entries({
+          current: "Current password",
+          password: "New password",
+          repeat: "Confirm new password",
+        }).map(([name, label]) => (
+          <label key={name}>
+            {label}
+            <input
+              type="password"
+              name={name}
+              autoComplete={
+                name === "current" ? "current-password" : "new-password"
+              }
+              minLength={15}
+              maxLength={128}
+              required
+            />
+          </label>
+        ))}
+        <button className="primary" disabled={busy}>
+          Update password
+        </button>
+      </form>
+    </div>
+  );
+}
+
 function Drawer({ user, close }) {
+  const [security, chooseTab] = useState(user.role !== "admin");
   const ref = useRef();
   const [members, set] = useState([]),
     [role, choose] = useState("viewer"),
@@ -234,7 +367,11 @@ function Drawer({ user, close }) {
   useEffect(() => {
     const dialog = ref.current;
     dialog.showModal();
-    if (user.role === "admin") run(load);
+    const refresh = () => load().catch((err) => fail(err.message));
+    if (user.role === "admin") {
+      run(load);
+      window.addEventListener("team", refresh);
+    }
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
       tween({
         from: { x: 100 },
@@ -244,6 +381,7 @@ function Drawer({ user, close }) {
         render: ({ x }) => (dialog.style.transform = "translateX(" + x + "%)"),
       });
     }
+    return () => window.removeEventListener("team", refresh);
   }, [user.role]);
   function update(m, changes) {
     run(async () => {
@@ -263,19 +401,34 @@ function Drawer({ user, close }) {
           <X />
         </button>
       </div>
-      <p>{user.role}</p>
-      <button
-        onClick={() =>
-          run(async () => {
-            await call("logout", {});
-            window.dispatchEvent(new Event("signedout"));
-          })
-        }
-      >
-        <LogOut /> Sign out
-      </button>
-      {error && <p role="alert">{error}</p>}
+      <div className="between">
+        <b className="roleName">{user.role}</b>
+        <button
+          onClick={() =>
+            run(async () => {
+              await call("logout", {});
+              window.dispatchEvent(new Event("signedout"));
+            })
+          }
+        >
+          <LogOut /> Sign out
+        </button>
+      </div>
       {user.role === "admin" && (
+        <div className="accountTabs">
+          <button aria-pressed={!security} onClick={() => chooseTab(false)}>
+            <Users />
+            Team
+          </button>
+          <button aria-pressed={security} onClick={() => chooseTab(true)}>
+            <ShieldCheck />
+            Security
+          </button>
+        </div>
+      )}
+      {security && <Security />}
+      {error && <p role="alert">{error}</p>}
+      {user.role === "admin" && !security && (
         <fieldset disabled={busy}>
           <h3>Invite a teammate</h3>
           <p>
@@ -331,6 +484,7 @@ function Drawer({ user, close }) {
   );
 }
 export default function Access({ App }) {
+  const [connection, status] = useState("Connecting");
   const [user, set] = useState(undefined),
     [open, show] = useState(false),
     [offline, fail] = useState(false);
@@ -354,14 +508,44 @@ export default function Access({ App }) {
     window.addEventListener("signedout", clear);
     window.addEventListener("focus", check);
     if (user === undefined) check();
-    const timer = setInterval(check, 60000);
+    let stream;
+    function notify(name) {
+      window.dispatchEvent(new Event(name));
+    }
+    if (user) {
+      stream = new EventSource("/api/events");
+      stream.addEventListener("ready", () => {
+        status("Live");
+        check();
+        notify("traces");
+        notify("team");
+        notify("devices");
+      });
+      for (const event of ["traces", "team", "devices", "account"])
+        stream.addEventListener(event, () =>
+          event === "account" ? check() : notify(event),
+        );
+      stream.onerror = () => {
+        status("Reconnecting");
+        check();
+      };
+    }
+    const timer = setInterval(() => {
+      if (user) {
+        check();
+        notify("traces");
+        notify("team");
+        notify("devices");
+      }
+    }, 60000);
     return () => {
       active = false;
+      stream?.close();
       clearInterval(timer);
       window.removeEventListener("focus", check);
       window.removeEventListener("signedout", clear);
     };
-  }, [user?.id]);
+  }, [user?.id, user?.role]);
   if (user === undefined)
     return offline ? (
       <button onClick={() => location.reload()}>
@@ -373,6 +557,7 @@ export default function Access({ App }) {
     <>
       <App
         key={user.id + user.role}
+        connection={connection}
         viewer={user.role === "viewer"}
         account={
           <button
