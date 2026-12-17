@@ -77,3 +77,13 @@ test("the same operation under different parents is compared separately", () => 
     [-5, 5],
   );
 });
+test("operation medians are correct for even and odd reference counts", () => {
+  const current = simple(100, [child("current", 10, 50)]);
+  const refs = [10, 20, 30, 40].map((duration, i) =>
+    simple(100, [child("even-" + i, 10, duration)]),
+  );
+  const row = (traces) =>
+    compare(current, traces).rows.find((entry) => entry.service === "db");
+  assert.equal(row(refs).typical, 25);
+  assert.equal(row(refs.slice(0, 3)).typical, 20);
+});

@@ -21,6 +21,61 @@ test("parallel children cover each millisecond once", () => {
   });
   assert.equal(analyze(trace).rows[0].self, 25);
 });
+test("exclusive time merges equal-start, nested, overlapping and adjacent children", () => {
+  const trace = validate({
+    name: "lookup",
+    spans: [
+      {
+        id: "root",
+        service: "api",
+        operation: "read",
+        start: 0,
+        duration: 100,
+      },
+      {
+        id: "short",
+        parent: "root",
+        service: "db",
+        operation: "read",
+        start: 10,
+        duration: 5,
+      },
+      {
+        id: "long",
+        parent: "root",
+        service: "db",
+        operation: "read",
+        start: 10,
+        duration: 50,
+      },
+      {
+        id: "nested",
+        parent: "root",
+        service: "cache",
+        operation: "read",
+        start: 20,
+        duration: 10,
+      },
+      {
+        id: "overlap",
+        parent: "root",
+        service: "queue",
+        operation: "read",
+        start: 30,
+        duration: 40,
+      },
+      {
+        id: "adjacent",
+        parent: "root",
+        service: "store",
+        operation: "read",
+        start: 70,
+        duration: 20,
+      },
+    ],
+  });
+  assert.equal(analyze(trace).rows[0].self, 20);
+});
 test("checkout identifies payment time outside the token lookup", () => {
   const { slowest, errors } = analyze(examples[0]);
   assert.equal(slowest.self, 988);

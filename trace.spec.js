@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { MongoClient } from "mongodb";
 import { initialize, createApp } from "./server.js";
 import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 test.use({ launchOptions: { executablePath: process.env.CHROMIUM_PATH } });
 for (const width of [1360, 390]) {
   test(
@@ -138,6 +140,7 @@ test("a viewer can inspect traces until an admin disables the account", async ({
 }) => {
   const client = await new MongoClient(
     process.env.TEST_MONGODB_URI || "mongodb://127.0.0.1:27017",
+    { serverSelectionTimeoutMS: 4000 },
   ).connect();
   const db = client.db("tracefold_test_" + randomUUID());
   let server;
@@ -239,6 +242,11 @@ test("a guest can investigate and import sample data without any API requests", 
   try {
     await new Promise((resolve) => server.once("listening", resolve));
     const api = [];
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
     page.on("request", (request) => {
       if (new URL(request.url()).pathname.startsWith("/api/"))
         api.push(request.url());
@@ -280,7 +288,30 @@ test("a guest can investigate and import sample data without any API requests", 
     await page.reload();
     await expect(page.locator(".request")).toHaveCount(6);
     expect(api).toEqual([]);
+    expect(errors).toEqual([]);
   } finally {
     server.close();
   }
+});
+
+test("the standalone file demo opens and saves findings without an API", async ({
+  page,
+}) => {
+  const api = [];
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/api/"))
+      api.push(request.url());
+  });
+  await page.goto(pathToFileURL(resolve("dist/Tracefold-Demo.html")).href);
+  await expect(page.locator(".callNode")).toHaveCount(8);
+  await page.getByRole("button", { name: "Walkthrough" }).click();
+  await page.getByRole("button", { name: "Check difference" }).click();
+  await expect(page.locator("button.change").first()).toContainText("+900");
+  expect(api).toEqual([]);
+  expect(errors).toEqual([]);
 });

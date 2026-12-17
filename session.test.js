@@ -8,6 +8,7 @@ import { issueInvite } from "./auth.js";
 test("sessions stay private across users and password rotation invalidates old credentials", async (t) => {
   const client = await new MongoClient(
     process.env.TEST_MONGODB_URI || "mongodb://127.0.0.1:27017",
+    { serverSelectionTimeoutMS: 4000 },
   ).connect();
   const db = client.db("tracefold_access_" + randomUUID());
   const app = createApp(await initialize(db));
