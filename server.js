@@ -1,3 +1,4 @@
+import { createLiveUpdates } from "./live.js";
 import helmet from "helmet";
 import { access, initAccess } from "./auth.js";
 import express from "express";
@@ -50,7 +51,9 @@ export function createApp({ traces, db }) {
       return res.status(415).json({ error: "Expected application/json." });
     next();
   });
-  access(app, db);
+  const live = createLiveUpdates();
+  app.locals.closeStreams = live.close;
+  access(app, db, live);
   const route = "/api/traces";
   app.get(route, async (req, res) =>
     res.json(await traces.find().sort({ createdAt: -1 }).toArray()),
@@ -58,6 +61,7 @@ export function createApp({ traces, db }) {
   app.post(route, async (req, res) => {
     const trace = {
       ...parseTrace(req.body),
+      importedBy: req.user.username,
       createdAt: new Date(),
       version: 0,
       state: "Unreviewed",
@@ -65,6 +69,7 @@ export function createApp({ traces, db }) {
       _id: new ObjectId(),
     };
     await traces.insertOne(trace);
+    live.publish("traces");
     res.status(201).json(trace);
   });
   app.post(route + "/:id/notes", async (req, res) => {
@@ -105,6 +110,7 @@ export function createApp({ traces, db }) {
           "Someone saved a finding. Review the latest notes and submit again.",
         latest: await traces.findOne({ _id }),
       });
+    live.publish("traces");
     res.json(result);
   });
   app.use("/api", (req, res) =>
@@ -143,7 +149,10 @@ if (
         ),
     );
     for (const sig of ["SIGINT", "SIGTERM"])
-      process.once(sig, () => server.close(() => client.close()));
+      process.once(sig, () => {
+        app.locals.closeStreams();
+        server.close(() => client.close());
+      });
   } catch {
     await client.close();
     console.error("Check MongoDB, MONGODB_URI and APP_ORIGIN.");

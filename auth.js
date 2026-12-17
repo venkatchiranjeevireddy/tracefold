@@ -3,6 +3,26 @@ import { promisify } from "node:util";
 import { parseCookie, stringifySetCookie } from "cookie";
 import { rateLimit } from "express-rate-limit";
 import { ObjectId } from "mongodb";
+function deviceName(agent) {
+  const browser = /Edg\//.test(agent)
+    ? "Edge"
+    : /Firefox/.test(agent)
+      ? "Firefox"
+      : /Chrome/.test(agent)
+        ? "Chrome"
+        : /Safari/.test(agent)
+          ? "Safari"
+          : "Browser";
+  const system = [
+    "Android",
+    "iPhone",
+    "iPad",
+    "Windows",
+    "Macintosh",
+    "Linux",
+  ].find((os) => agent.includes(os));
+  return system ? browser + " · " + system : browser;
+}
 const derive = promisify(scrypt);
 const token = () => randomBytes(32).toString("base64url");
 const digest = (value) => createHash("sha256").update(value).digest("hex");
@@ -30,6 +50,7 @@ export async function initAccess(db) {
       { role: 1 },
       { unique: true, partialFilterExpression: { role: "admin" } },
     );
+  await db.collection("sessions").createIndex({ userId: 1 });
   for (const name of ["sessions", "invites"])
     await db
       .collection(name)
@@ -43,7 +64,7 @@ export async function issueInvite(db, role) {
     .insertOne({ _id: digest(code), role, expires });
   return { code, expires };
 }
-export function access(app, db) {
+export function access(app, db, live) {
   const users = db.collection("users"),
     sessions = db.collection("sessions");
   const secure = process.env.NODE_ENV === "production";
@@ -92,12 +113,31 @@ export function access(app, db) {
     await sessions.insertOne({
       _id: digest(value),
       userId: user._id,
+      revision: user.revision || 0,
+      publicId: new ObjectId(),
+      started: new Date(),
+      device: deviceName(req.get("user-agent") || ""),
       expires: new Date(Date.now() + 1000 * lifetime),
     });
     res.set("Set-Cookie", cookie(value, lifetime)).json(publicUser(user));
+    live.publish("account", (peer) => peer.key === req.key);
+    live.publish("devices", (peer) => peer.user.id === String(user._id));
   }
   // Bound the memory used by concurrent scrypt work on this process.
+  const queue = [];
   let hashing = false;
+  async function hashSlot(res, work) {
+    if (queue.length >= 6)
+      return reject(res, 429, "Sign-in is busy. Please try again shortly.");
+    if (hashing) await new Promise((resolve) => queue.push(resolve));
+    hashing = true;
+    try {
+      if (!res.destroyed) return await work();
+    } finally {
+      if (queue.length) queue.shift()();
+      else hashing = false;
+    }
+  }
   app.post(["/api/login", "/api/activate"], limit, async (req, res) => {
     const { password, code } = req.body || {};
     const username =
@@ -115,14 +155,7 @@ export function access(app, db) {
         400,
         "Use a 3–32 character username and a 15–128 character password.",
       );
-    if (hashing)
-      return reject(
-        res,
-        429,
-        "Another sign-in is in progress. Please retry shortly.",
-      );
-    hashing = true;
-    try {
+    return hashSlot(res, async () => {
       if (req.path === "/api/activate") {
         if (typeof code !== "string" || code.length !== 43)
           return reject(res, 400, "Invalid invitation.");
@@ -158,6 +191,7 @@ export function access(app, db) {
             );
           throw err;
         }
+        live.publish("team", (peer) => peer.user.role === "admin");
         return await signIn(req, res, user);
       }
       const user = await users.findOne({ username });
@@ -172,27 +206,116 @@ export function access(app, db) {
       )
         return reject(res, 401, "Incorrect credentials or inactive account.");
       await signIn(req, res, user);
-    } finally {
-      hashing = false;
-    }
+    });
   });
   app.post("/api/logout", async (req, res) => {
-    await sessions.deleteOne({ _id: req.key });
+    const old = await sessions.findOneAndDelete({ _id: req.key });
     res.set("Set-Cookie", cookie("", 0)).json({ ok: true });
+    live.publish("account", (peer) => peer.key === req.key);
+    if (old)
+      live.publish("devices", (peer) => peer.user.id === String(old.userId));
   });
-  app.use("/api", async (req, res, next) => {
+  async function identify(key) {
     const session = await sessions.findOne({
-      _id: req.key,
+      _id: key,
       expires: { $gt: new Date() },
     });
-    const user =
-      session &&
-      (await users.findOne({ _id: session.userId, disabled: false }));
-    if (!user) return reject(res, 401, "Sign in to continue.");
-    req.user = publicUser(user);
+    if (!session) return null;
+    const user = await users.findOne(
+      { _id: session.userId, disabled: false },
+      { projection: { username: 1, role: 1, revision: 1 } },
+    );
+    return user && (session.revision || 0) === (user.revision || 0)
+      ? publicUser(user)
+      : null;
+  }
+  app.use("/api", async (req, res, next) => {
+    req.user = await identify(req.key);
+    if (!req.user) return reject(res, 401, "Sign in to continue.");
     next();
   });
+  app.get("/api/events", (req, res) => live.connect(req, res, identify));
   app.get("/api/me", (req, res) => res.json(req.user));
+  app.get("/api/sessions", async (req, res) => {
+    const docs = await sessions
+      .find({ userId: new ObjectId(req.user.id), expires: { $gt: new Date() } })
+      .sort({ expires: -1 })
+      .toArray();
+    res.json(
+      docs.map((s) => ({
+        current: s._id === req.key,
+        id: s.publicId || null,
+        device: s.device || "Earlier session",
+        started: s.started,
+        expires: s.expires,
+      })),
+    );
+  });
+  app.post("/api/sessions/revoke", async (req, res) => {
+    const id = req.body?.id;
+    if (
+      id !== "others" &&
+      (typeof id !== "string" || !/^[a-f0-9]{24}$/.test(id))
+    )
+      return reject(res, 400, "Choose a valid session.");
+    const filter = { userId: new ObjectId(req.user.id), _id: { $ne: req.key } };
+    if (id !== "others") filter.publicId = new ObjectId(id);
+    const keys = (
+      await sessions.find(filter, { projection: { _id: 1 } }).toArray()
+    ).map((s) => s._id);
+    if (!keys.length && id !== "others")
+      return reject(res, 404, "Session unavailable.");
+    const result = await sessions.deleteMany({
+      userId: filter.userId,
+      _id: { $in: keys },
+    });
+    live.publish("account", (peer) => keys.includes(peer.key));
+    live.publish("devices", (peer) => peer.user.id === req.user.id);
+    res.json({ revoked: result.deletedCount });
+  });
+  app.post("/api/password", limit, async (req, res) => {
+    const { current, password } = req.body || {};
+    if (
+      [current, password].some(
+        (p) => typeof p !== "string" || p.length < 15 || p.length > 128,
+      ) ||
+      current === password
+    )
+      return reject(
+        res,
+        400,
+        "Choose a different password of 15–128 characters.",
+      );
+    return hashSlot(res, async () => {
+      const user = await users.findOne({
+        _id: new ObjectId(req.user.id),
+        disabled: false,
+      });
+      if (
+        !user ||
+        !timingSafeEqual(
+          await passwordHash(current, user.salt),
+          Buffer.from(user.hash, "hex"),
+        )
+      )
+        return reject(res, 403, "Current password is incorrect.");
+      const salt = token();
+      const hash = (await passwordHash(password, salt)).toString("hex");
+      const updated = await users.findOneAndUpdate(
+        { _id: user._id, hash: user.hash, disabled: false },
+        { $set: { salt, hash }, $inc: { revision: 1 } },
+        { returnDocument: "after" },
+      );
+      if (!updated)
+        return reject(res, 409, "Account changed. Please sign in again.");
+      await sessions.deleteMany({ userId: user._id });
+      live.publish(
+        "account",
+        (peer) => peer.user.id === req.user.id && peer.key !== req.key,
+      );
+      await signIn(req, res, updated);
+    });
+  });
   app.use("/api/team", (req, res, next) =>
     req.user.role === "admin"
       ? next()
@@ -222,11 +345,16 @@ export function access(app, db) {
     const _id = new ObjectId(req.params.id);
     const result = await users.updateOne(
       { _id, role: { $in: roles } },
-      { $set: { role, disabled } },
+      {
+        $set: { role, disabled },
+        ...(disabled ? { $inc: { revision: 1 } } : {}),
+      },
     );
     if (!result.matchedCount)
       return reject(res, 404, "No editable member found.");
     if (disabled) await sessions.deleteMany({ userId: _id });
+    live.publish("account", (peer) => peer.user.id === String(_id));
+    live.publish("team", (peer) => peer.user.role === "admin");
     res.json({ ok: true });
   });
   app.use("/api/traces", (req, res, next) =>
